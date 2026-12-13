@@ -23630,6 +23630,7 @@ function frame(now){
   updateSky2(dt);
   renderer.render(scene,camera);
   if(state.mode==='solar'){ renderer.clearDepth(); renderer.render(solar,fcam); }
+  if(typeof focusRender==='function') focusRender(dt);
 
   // hover ring and tooltip
   // things on the sky sphere are drawn with the backdrop camera in the Solar System too; things in space carry skyV in the sky view
@@ -25235,6 +25236,241 @@ SKY2.either={arrow,skyPtr,arrowShot,lookAtSpace,eitherFocus,eclSolar,passSolar,s
     '<p class="more">A Chrome Experiment: fly out through more than 100,000 nearby stars in 3D, coloured by their temperature. Opens in a new tab.</p></div>';
   p.appendChild(d);
   const st=document.createElement('style'); st.textContent='#moreSec a.more{display:inline-block;color:#8fd3ff;font-weight:600;text-decoration:none;border-bottom:1px solid rgba(143,211,255,.45)} #moreSec a.more:hover{color:#c8ecff} #moreSec p.more{margin:4px 0 2px;font-size:12px;color:#b9c8dc;line-height:1.4}'; document.head.appendChild(st); } }
+
+/* ---------- v9.2: focus mode. Picking a group (a show, sky events, launches, flares, pictures...) dims the rest ----------
+   The rest of the sky and the Solar System stay drawn, just darker, so the picked group stands out but you keep your bearings.
+   How dark is a setting (Settings > Navigate), 50% by default, 0 turns it off. */
+const FZ_KEY='ue-dim';
+let fzLevel=0.5; try{ const s=localStorage.getItem(FZ_KEY); if(s!=null&&!isNaN(+s)) fzLevel=Math.max(0,Math.min(0.9,+s)); }catch(err){}
+const fz={key:null,sig:'',cur:0,tick:0,on3d:new Set()};
+const FZ_EV={'Eclipses':'ecl','Space station':'iss','Meteor showers':'shower','Close passes':'neo','Planet stars':'exo'};
+const FZ_TAB={pics:'gal',sys:'sys',gxy:'gxy',flare:'flare',launch:'launch',rk:'launch'};
+const FZ_NAME={gal:'Webb pictures',sys:'star systems',gxy:'galaxies',flare:'solar flares',launch:'launches',ecl:'eclipses',iss:'the space station',shower:'meteor showers',neo:'close passes',exo:'planet stars'};
+
+// which group the gallery is showing right now, or null
+function fzFromGallery(){
+  if(!galOpen) return null;
+  if(FZ_TAB[gTab]) return {t:FZ_TAB[gTab]};
+  if(gTab==='ev'&&FZ_EV[gFilt]) return {t:FZ_EV[gFilt]};
+  if(gTab==='fic') return {t:'fic',f:FBYNAME[gFilt]||null};
+  return null;
+}
+function fzMatch(o,k){
+  if(!o||!k) return false;
+  switch(k.t){
+    case 'gal': case 'sys': case 'gxy': case 'flare': case 'launch': case 'shower': case 'neo': return o.kind===k.t;
+    case 'exo': return o.kind==='exo'||o.kind==='exs';
+    case 'iss': return o.kind==='iss'||(o.kind==='sat'&&o.id==='25544');
+    case 'ecl': return o.kind==='event'||(o.kind==='body'&&(o.key==='sun'||o.key==='moon'||o.key==='earth'));
+    case 'fic': return o.kind==='fic'&&(!k.f||o.f===k.f);
+  }
+  return false;
+}
+const fzHelper=o=>o&&(o===arTip||o===arMid||o===skyPtr||(arrow.on&&o===arrow.target)||(skyPtr.target&&o===skyPtr.target));
+function fzLit(o){ return !!o&&(o===selected||fzHelper(o)||fzMatch(o,fz.key)); }
+
+/* ---- the second set of guide marks, drawn after the dimming so the picked group keeps full brightness ---- */
+function fzPts(parent){ const g=new THREE.BufferGeometry(), n=GMAX;
+  for(const [k,s] of [['position',3],['color',3],['size',1],['shape',1],['alp',1]]) g.setAttribute(k,new THREE.BufferAttribute(new Float32Array(n*s),s));
+  const p=new THREE.Points(g,gPts.material); p.frustumCulled=false; p.renderOrder=4.3; p.layers.set(1); p.visible=false; parent.add(p); p.n=0; return p; }
+const fzSky=fzPts(scene), fzSol=fzPts(solar);
+function fzPut(P,v,rgb,size,shape,alp){ if(P.n>=GMAX||!v) return; const a=P.geometry.attributes, i=P.n++;
+  a.position.array[i*3]=v.x; a.position.array[i*3+1]=v.y; a.position.array[i*3+2]=v.z;
+  a.color.array[i*3]=rgb[0]; a.color.array[i*3+1]=rgb[1]; a.color.array[i*3+2]=rgb[2]; a.size.array[i]=size; a.shape.array[i]=shape; a.alp.array[i]=alp; }
+function fzFlush(P){ const a=P.geometry.attributes; for(let i=P.n;i<GMAX;i++) a.alp.array[i]=0; for(const k of ['position','color','size','shape','alp']) a[k].needsUpdate=true; P.geometry.setDrawRange(0,GMAX); }
+const fzActive=()=>fz.cur>0.01||(fz.key&&fzLevel>0);
+// guide marks that belong to the picked group go to the bright set instead
+function fzRoutes(v,rgb){
+  if(rgb===PTR_RGB) return true;
+  const k=fz.key; if(!k) return false;
+  if(k.t==='exo') return rgb===EXO_RGB;
+  if(k.t==='shower') return rgb===SH_RGB;
+  if(k.t==='iss') return v===iss.v;
+  if(k.t==='fic') return k.f?rgb===FIC[k.f].rgb:FKEYS.some(f=>FIC[f].rgb===rgb);
+  return false;
+}
+{ const _gp=gPut; gPut=function(v,rgb,size,shape,alp){
+  if(fzActive()&&fzRoutes(v,rgb)){ fzPut(fzSky,v,rgb,size,shape,alp); return; }
+  _gp(v,rgb,size,shape,alp); }; }
+const FZ_RING=[0.78,0.92,1];
+{ const _gf=gFlush; gFlush=function(){ _gf();
+  // soft rings on the picked group's own places, so the ones without a mark of their own show up too
+  if(fzActive()&&fz.key){
+    const k=fz.key, sky=state.mode==='sky';
+    const ring=(o,size)=>{ if(sky){ const v=o.v||o.skyV; if(v&&!(state.hz&&state.ground&&typeof belowHz==='function'&&belowHz(v,0.5))) fzPut(fzSky,v,FZ_RING,size,0,0.7); }
+      else if(o.pos&&!o.v) fzPut(fzSol,o.pos,FZ_RING,size,0,0.8);
+      else if(o.v) fzPut(fzSky,o.v,FZ_RING,size,0,0.6); };
+    if(k.t==='gal') spotsGal.forEach(o=>ring(o,20)); else if(k.t==='sys') spotsSys.forEach(o=>ring(o,20)); else if(k.t==='gxy') spotsGxy.forEach(o=>ring(o,20));
+    else if(k.t==='ecl'){ for(const b of ['sun','moon']){ const o=bodyByKey[b]; if(sky) ring(o,b==='sun'?42:26); } }
+    else if(k.t==='neo'&&sky){ for(const o of neos) if(o.on&&o.skyV) ring(o,18); }
+    else if(k.t==='launch'&&!sky){ for(const L of launches) if(L.pos&&clk.ms>=L.t-600e3&&clk.ms-L.t<6*3600e3) fzPut(fzSol,L.pos,FZ_RING,22,0,0.8); }
+  }
+  fzFlush(fzSky); fzFlush(fzSol); fzSky.n=0; fzSol.n=0;
+  fzSky.visible=fzActive(); fzSol.visible=fzActive()&&state.mode==='solar'; }; }
+
+/* ---- 3D things that join the bright pass: the picked group's models, lines and bodies ---- */
+for(const c of solar.children) if(c.isLight) c.layers.enable(1);
+function fz3dWanted(){
+  const want=new Set(), k=fz.key, add=o=>{ if(o) want.add(o); };
+  if(k){
+    if(k.t==='launch'){ flLines.forEach(add); for(const id in flModels){ add(flModels[id].root); add(flModels[id].ret); } lFlash.forEach(add); lAsc.forEach(add); lPath.forEach(add); }
+    if(k.t==='flare') for(const f of flares) if(f.built) add(f.built.g);
+    if(k.t==='ecl') for(const b of ['sun','moon','earth']) add(bodyByKey[b].group);
+    if(k.t==='neo') add(neoPts);
+  }
+  if(selected&&selected.kind==='body'&&selected.group) add(selected.group);
+  if(selected&&selected.kind==='flare'&&selected.built) add(selected.built.g);
+  if(selected&&selected.kind==='launch'&&flModels[selected.id]){ add(flModels[selected.id].root); add(flModels[selected.id].ret); }
+  if(arrow.on) add(arG);
+  return want;
+}
+function fzSync3d(){
+  const want=fzActive()?fz3dWanted():new Set();
+  for(const o of fz.on3d) if(!want.has(o)) o.traverse(c=>{ if(!c.isLight) c.layers.disable(1); });
+  for(const o of want) if(!fz.on3d.has(o)) o.traverse(c=>c.layers.enable(1));
+  fz.on3d=want;
+}
+
+/* ---- labels: everything not in the picked group drops to the same level ---- */
+{ const st=document.createElement('style'); st.textContent=`body.fdim .lbl:not(.foc){opacity:var(--fdim,1)}
+#dimRow{display:flex;align-items:center;gap:8px;margin-top:2px} #dimRow input{flex:1;min-width:0} #dimVal{min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums;color:#cfe0f4}
+#fzNote{font-size:11px;color:#9fb4cc;margin:2px 0 4px;line-height:1.35}`; document.head.appendChild(st); }
+function fzLabels(){ for(const list of [labels,slabels]) for(const L of list){ const on=fzLit(L.obj); if(on!==!!L.foc){ L.foc=on; L.el.classList.toggle('foc',on); } } }
+
+/* ---- the overlay that does the dimming, between the normal pass and the bright pass ---- */
+const fzOvS=new THREE.Scene(), fzOvC=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+const fzOvM=new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:0,depthTest:false,depthWrite:false});
+fzOvS.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),fzOvM));
+function fzKeyNow(){
+  const g=fzFromGallery(); if(g) return g;
+  const k=fz.key; if(k&&selected&&(fzMatch(selected,k)||fzHelper(selected))) return k;   // stays on after a pick while that pick is shown
+  return null;
+}
+function focusRender(dt){
+  const k=fzKeyNow(), sig=k?k.t+':'+(k.f||''):'';
+  fz.key=k;
+  const target=k?fzLevel:0; fz.cur+=(target-fz.cur)*(1-Math.exp(-(dt||0.016)*6)); if(Math.abs(fz.cur-target)<0.002) fz.cur=target;
+  if(sig!==fz.sig||++fz.tick%20===0||fz.lastSel!==selected){ fz.sig=sig; fz.lastSel=selected; fzLabels(); fzSync3d(); }
+  const on=fz.cur>0.004;
+  document.body.classList.toggle('fdim',on); if(on) document.body.style.setProperty('--fdim',(1-fz.cur).toFixed(3));
+  if(!on) return;
+  fzOvM.opacity=fz.cur; renderer.render(fzOvS,fzOvC);
+  // no depth clear: the bright pass reuses the depth of the normal pass, so a picked thing behind a planet stays hidden
+  camera.layers.set(1); renderer.render(scene,camera); camera.layers.set(0);
+  if(state.mode==='solar'){ fcam.layers.set(1); renderer.render(solar,fcam); fcam.layers.set(0); }
+}
+
+/* ---- the setting ---- */
+{ const jb=$('#jump').parentElement, after=$('#dateIn').nextElementSibling;
+  const h=`<div class="cap lab">Spotlight: dim the rest</div>
+<div id="dimRow"><input type="range" id="dimIn" min="0" max="90" step="5" value="${Math.round(fzLevel*100)}" aria-label="How much to dim the rest when you pick a group"><span id="dimVal">${Math.round(fzLevel*100)}%</span></div>
+<div id="fzNote">When you open a group in the gallery (a show, sky events, launches, flares, pictures), everything else drops to this much darker. 0% turns it off.</div>`;
+  after.insertAdjacentHTML('beforebegin',h);
+  const inp=$('#dimIn'), val=$('#dimVal');
+  inp.addEventListener('input',()=>{ fzLevel=+inp.value/100; val.textContent=inp.value+'%'; try{ localStorage.setItem(FZ_KEY,String(fzLevel)); }catch(err){} });
+}
+if(typeof SKY2==='object') SKY2.focusMode={fz,fzKeyNow,fzMatch,get level(){ return fzLevel; },set level(v){ fzLevel=v; }};
+
+/* ---------- v9.2: Find anything. One box in Settings > Navigate that opens a list of everything that has a place on the map ----------
+   Click the box and the whole list drops down, grouped by type; type to narrow it. Picking an item takes you there, as the gallery does.
+   Groups come from the old Jump to list plus moons, planet stars, meteor showers, close passes, fiction places, every named star and,
+   once you type, all tracked satellites. */
+{ const st=document.createElement('style'); st.textContent=`
+#findWrap{position:relative} #findIn{width:100%;box-sizing:border-box}
+#findList{position:fixed;z-index:210;display:none;overflow-y:auto;overscroll-behavior:contain;padding:4px 0;border-radius:10px;
+  background:rgba(10,16,28,.96);border:1px solid rgba(143,211,255,.28);box-shadow:0 10px 30px rgba(0,0,0,.55);font-size:13px;scrollbar-width:thin;scrollbar-color:rgba(143,211,255,.3) transparent}
+#findList.on{display:block}
+#findList .fg{position:sticky;top:-4px;z-index:1;padding:6px 10px 4px;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#8fd3ff;background:rgba(10,16,28,.98);border-bottom:1px solid rgba(143,211,255,.12)}
+#findList .fg b{font-weight:400;color:#7f93ab;text-transform:none;letter-spacing:0;margin-left:6px}
+#findList .fr{padding:5px 10px 5px 14px;cursor:pointer;color:#e6eef8;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#findList .fr span{color:#8a9db4;margin-left:6px;font-size:12px}
+#findList .fr:hover,#findList .fr.act{background:rgba(143,211,255,.16)}
+#findList .fn{padding:6px 14px;color:#8a9db4;font-size:12px;font-style:italic}
+#findList .fx{padding:10px 14px;color:#b9c8da}`; document.head.appendChild(st); }
+
+const findX={items:null,shown:[],act:-1,open:false};
+const fNorm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+function findBuild(){
+  const groups=[], add=(label,rows,opts)=>{ if(rows.length) groups.push(Object.assign({label,rows},opts||{})); };
+  // everything the old Jump to list held, picked through it so each kind keeps its own way of being shown
+  const sel=$('#jump');
+  for(const og of sel.querySelectorAll('optgroup')){
+    let label=og.label;
+    if(label==='Bright stars') continue;   // replaced by every named star below
+    if(label==='Space launch milestones'){ add('Space launches',launches.slice().sort((x,y)=>y.t-x.t).map(L=>({t:L.name,s:L.date.slice(0,4),k:(L.rocket||'')+' '+(L.ag||''),o:L}))); continue; }
+    add(label,[...og.querySelectorAll('option')].map(op=>({t:op.textContent,s:'',go:()=>{ sel.value=op.value; sel.dispatchEvent(new Event('change')); }})));
+    if(label==='Solar system'&&typeof smoons!=='undefined')
+      add('Moons of other planets',smoons.map(m=>({t:m.name,s:'moon of '+(m.parent&&m.parent.name||m.parent||''),go:()=>{ if(state.mode!=='solar') setMode('solar'); focus(m); }})));
+  }
+  add('Planet stars (stars with known planets)',exoHosts.map(s=>({t:s.name,s:s.exo&&s.exo.planets&&s.exo.planets.length?s.exo.planets.length+(s.exo.planets.length>1?' planets':' planet'):'',o:s})).concat(exoOthers.map(o=>({t:o.name,s:'planet host',o}))).sort((a,b)=>a.t.localeCompare(b.t)));
+  add('Meteor showers (where they seem to come from)',showers.map(o=>({t:o.name,s:'radiant',o})));
+  add('Close asteroid passes',neos.map(o=>({t:o.name,s:o.x&&o.x.date?String(o.x.date).slice(0,10):'',o})));
+  for(const k of FKEYS){ const F=FIC[k];
+    add('Fiction: '+F.name+' (shown on the real sky)',ficAnch.filter(a=>a.f===k).map(a=>{ const names=a.places.map(p=>p.n); return {t:names.slice(0,2).join(', ')+(names.length>2?' +'+(names.length-2):''),s:'at '+a.obj,k:names.join(' ')+' '+a.obj+' '+F.name,o:a}; }).sort((a,b)=>a.t.localeCompare(b.t)));
+  }
+  add('Named stars',stars.filter(s=>s.name&&!/^HIP\s/.test(s.name)).slice().sort((a,b)=>a.name.localeCompare(b.name)).map(s=>({t:s.name,s:'mag '+(+s.mag).toFixed(1),o:s})));
+  // 18,000 satellites are only searched once you type, so the list stays quick
+  const satRows=satSet.recs.map(r=>{ const a=r.split('|'), id=a[0], c=a[1]||''; if(!id||!c) return null;
+    const t=SAT_FRIENDLY[id]||(c==='s'?'STARLINK-'+a[2]:c[0]==='d'&&DEB_NAME[c]?DEB_NAME[c].split(' (')[0]:a[2]); if(!t) return null;
+    return {t,s:'#'+id,go:()=>{ const s=satGet(id); if(s) focus(s); }}; }).filter(Boolean);
+  add('Tracked satellites',satRows,{typeOnly:true});
+  for(const g of groups) for(const r of g.rows) r.n=fNorm(r.t+' '+(r.k||'')+' '+r.s);
+  return groups;
+}
+const findList=document.createElement('div'); findList.id='findList'; findList.setAttribute('role','listbox'); findList.setAttribute('aria-label','Everything on the map'); document.body.appendChild(findList);
+function findPlace(){
+  const inp=$('#findIn'), r=inp.getBoundingClientRect(), vw=innerWidth, vh=innerHeight, pad=8;
+  const w=Math.min(vw-pad*2,Math.max(r.width,300));
+  let x=Math.min(Math.max(pad,r.right-w),vw-w-pad);
+  const below=vh-r.bottom-pad, above=r.top-pad, down=below>=260||below>=above;
+  const h=Math.max(120,Math.min(460,down?below-4:above-4));
+  findList.style.left=x+'px'; findList.style.width=w+'px'; findList.style.maxHeight=h+'px';
+  findList.style.top=down?(r.bottom+4)+'px':Math.max(pad,r.top-4-Math.min(h,findList.scrollHeight))+'px';
+}
+function findRender(){
+  if(!findX.items) findX.items=findBuild();
+  const q=fNorm($('#findIn').value).trim(), words=q.split(/\s+/).filter(Boolean);
+  let html='', n=0; findX.shown=[]; findX.act=-1;
+  for(const g of findX.items){
+    if(g.typeOnly&&q.length<2){ html+=`<div class="fg">${g.label}<b>${g.rows.length.toLocaleString('en-US')}</b></div><div class="fn">Type a name to search these</div>`; continue; }
+    let rows=words.length?g.rows.filter(r=>words.every(w=>r.n.includes(w))):g.rows;
+    if(!rows.length) continue;
+    const cap=g.typeOnly?60:rows.length, more=rows.length-cap; rows=rows.slice(0,cap);
+    html+=`<div class="fg">${g.label}<b>${(rows.length+Math.max(0,more)).toLocaleString('en-US')}</b></div>`;
+    for(const r of rows){ html+=`<div class="fr" role="option" data-i="${n}">${esc(r.t)}${r.s?`<span>${esc(r.s)}</span>`:''}</div>`; findX.shown.push(r); n++; }
+    if(more>0) html+=`<div class="fn">${more.toLocaleString('en-US')} more: type more of the name</div>`;
+  }
+  if(!n&&q) html+=`<div class="fx">Nothing on the map matches “${esc($('#findIn').value)}”.</div>`;
+  findList.innerHTML=html; findList.scrollTop=0; findPlace();
+}
+function findOpen(){ findX.open=true; findList.classList.add('on'); $('#findIn').setAttribute('aria-expanded','true'); findRender(); }
+function findClose(){ findX.open=false; findList.classList.remove('on'); const i=$('#findIn'); if(i) i.setAttribute('aria-expanded','false'); }
+function findPick(i){ const r=findX.shown[i]; if(!r) return; findClose(); const inp=$('#findIn'); inp.value=''; inp.blur();
+  if(r.go) r.go(); else if(r.o) focus(r.o);
+  if(innerWidth<=700||coarse){ panel.classList.remove('open'); menuBtn.setAttribute('aria-expanded',false); } }
+function findAct(d){ const rows=findList.querySelectorAll('.fr'); if(!rows.length) return;
+  if(findX.act>=0&&rows[findX.act]) rows[findX.act].classList.remove('act');
+  findX.act=(findX.act+d+rows.length)%rows.length; const el=rows[findX.act]; el.classList.add('act'); el.scrollIntoView({block:'nearest'}); }
+{ const sel=$('#jump'), cap=sel.previousElementSibling;
+  if(cap&&cap.classList.contains('lab')) cap.textContent='Find anything on the map';
+  sel.insertAdjacentHTML('beforebegin','<div id="findWrap"><input type="search" id="findIn" autocomplete="off" spellcheck="false" placeholder="Pick from the list or type a name" role="combobox" aria-autocomplete="list" aria-controls="findList" aria-expanded="false" aria-label="Find anything on the map"></div>');
+  sel.style.display='none';   // kept for the old links and tests; the list above holds the same targets and more
+  const inp=$('#findIn');
+  inp.addEventListener('focus',findOpen); inp.addEventListener('click',()=>{ if(!findX.open) findOpen(); });
+  inp.addEventListener('input',()=>{ if(!findX.open) findOpen(); else findRender(); });
+  inp.addEventListener('keydown',e=>{
+    if(e.key==='ArrowDown'){ e.preventDefault(); if(!findX.open) findOpen(); findAct(1); }
+    else if(e.key==='ArrowUp'){ e.preventDefault(); findAct(-1); }
+    else if(e.key==='Enter'){ e.preventDefault(); findPick(findX.act>=0?findX.act:0); }
+    else if(e.key==='Escape'){ findClose(); inp.blur(); } });
+  findList.addEventListener('mousedown',e=>e.preventDefault());   // keep the box focused while scrolling the list
+  findList.addEventListener('click',e=>{ const r=e.target.closest('.fr'); if(r) findPick(+r.dataset.i); });
+  document.addEventListener('pointerdown',e=>{ if(findX.open&&!findList.contains(e.target)&&e.target!==inp) findClose(); },true);
+  inp.addEventListener('blur',()=>setTimeout(()=>{ if(document.activeElement!==inp) findClose(); },150));
+  addEventListener('resize',()=>{ if(findX.open) findPlace(); });
+  panel.addEventListener('scroll',()=>{ if(findX.open) findPlace(); });
+}
+if(typeof SKY2==='object') SKY2.find={findX,findOpen,findClose,findRender,findPick};
 
 requestAnimationFrame(frame);
 window.__explorer={solar,renderer,clk,spots,spotBy,setGallery:o=>setGallery(o),renderGallery:()=>renderGallery(),setTab:t=>setTab(t),state,stars,cons,dsos,bodies,comets,crafts,eventsAll,focus,camera,fcam,fly,clk,setMode,updateEphemeris,planetEcl,Tof,cometEcl,craftEcl,flyTo,regionList,rg,kuiper,oortPts,dolly,launches,launchById,updateLaunches,gcatCount,lFlash,lPath,lHeads,gFlash,satSet,satGet,updateSats,pickSat,satDisp,getSatPts:()=>satPts,satScene,satLine,satActive:()=>satActive,mdl,JWST,updateModels,MODELS,flares,flareById,updateFlares,getSel:()=>selected,getSizes:()=>osz,getLayout:()=>layout,dashLines,pick,bodyMarks,starPts,sky2:()=>SKY2};   // handy for debugging in the console

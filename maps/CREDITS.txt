@@ -1,0 +1,11 @@
+Planet maps used by the Universe explorer
+
+earth_day, earth_normal, earth_night, earth_clouds, earth_rough (made from the specular map), moon:
+  from the three.js examples (github.com/mrdoob/three.js, examples/textures/planets), MIT license, made from NASA imagery.
+
+sun, mercury, venus (radar surface map), mars, jupiter, saturn, uranus, neptune, saturn_ring (radial strip made from the ring picture):
+  Solar System Scope Texture Library, Copyright (c) 2010-2017 Solar System Scope, www.solarsystemscope.com/textures,
+  Creative Commons Attribution 4.0 (CC BY 4.0), made from NASA data. Copies taken from the Qt 3D planets example
+  (github.com/qt/qt3d, examples/qt3d/planets-qml/images/solarsystemscope), which ships them under the same license.
+
+All were converted to WebP (the ring to a small PNG). Pluto has no map and stays painted.

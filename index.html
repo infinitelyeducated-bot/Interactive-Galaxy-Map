@@ -20902,9 +20902,17 @@ const FLY=(function(){
     else if(al<-1e-7){ const a=1/al, sg=Math.sign(dt);   // hyperbola: Vallado's starting value, so long times converge
       x=sg*Math.sqrt(-a)*Math.log(Math.max(1e-12,(-2*MU*al*dt)/(dot(r0,v0)+sg*Math.sqrt(-MU*a)*(1-R0*al)))); }
     else x=sm*dt/R0;
+    const Fx=x=>{ const z=al*x*x, C=Cz(z), S=Sz(z); return R0*vr0/sm*x*x*C+(1-al*R0)*x*x*x*S+R0*x-sm*dt; };
+    let ok=false;
     for(let i=0;i<60;i++){ const z=al*x*x, C=Cz(z), S=Sz(z);
       const F=R0*vr0/sm*x*x*C+(1-al*R0)*x*x*x*S+R0*x-sm*dt, dF=R0*vr0/sm*x*(1-al*x*x*S)+(1-al*R0)*x*x*C+R0;
-      const d=F/dF; x-=d; if(Math.abs(d)<1e-8) break; }
+      const d=F/dF; x-=d; if(!isFinite(x)) break; if(Math.abs(d)<1e-8){ ok=true; break; } }
+    if(!ok||Math.abs(Fx(x))>1e-6*sm*Math.max(1,Math.abs(dt))){ // Newton lost its way (long arcs near the high point): time grows with x, so bracket and halve
+      const pos=x=>{ const f=Fx(x); return isNaN(f)?x>0:f>0; };
+      let st=Math.max(1e-3,sm*Math.abs(dt)/R0), lo=0, hi=0;
+      if(pos(0)){ lo=-st; while(pos(lo)) { hi=lo; lo*=2; } } else { hi=st; while(!pos(hi)) { lo=hi; hi*=2; } }
+      for(let i=0;i<200;i++){ const m=(lo+hi)/2; if(pos(m)) hi=m; else lo=m; if(hi-lo<1e-10*Math.max(1,Math.abs(m))) break; }
+      x=(lo+hi)/2; }
     const z=al*x*x, C=Cz(z), S=Sz(z), f=1-x*x/R0*C, g=dt-x*x*x/sm*S;
     const r=add(sc(r0,f),sc(v0,g)), R=len(r), fd=sm/(R*R0)*(al*x*x*x*S-x), gd=1-x*x/R*C;
     return [r,add(sc(r0,fd),sc(v0,gd))];
@@ -22505,7 +22513,7 @@ const fly = { pos:new V3(0,6,14), yaw:0, pitch:-0.4, vel:new V3(), follow:null, 
 const UP=new V3(0,1,0), _q=new THREE.Quaternion(), _mx=new THREE.Matrix4();
 const lookQ=(eye,at,out)=>out.setFromRotationMatrix(_mx.lookAt(eye,at,UP));
 const objPos=o=>o.kind==='region'?ORIGIN:o.pos;
-const minDist=o=>o.kind==='launch'&&o.fl?Math.max(bodyByKey.earth.disp*0.01,2e-8):o.kind==='body'?Math.max(o.disp*1.6,2e-5):o.kind==='region'?1:o.kind==='sat'||o.kind==='scope'?Math.max(bodyByKey.earth.disp*0.04,2e-7):0.002;
+const minDist=o=>o.kind==='smoon'&&o.mr?Math.max(o.mr*1.25,1e-11):o.kind==='launch'&&o.fl?Math.max(bodyByKey.earth.disp*0.01,2e-8):o.kind==='body'?Math.max(o.disp*1.6,2e-5):o.kind==='region'?1:o.kind==='sat'||o.kind==='scope'?Math.max(bodyByKey.earth.disp*0.04,2e-7):0.002;
 function flyTo(o){
   if(o.kind==='craft'&&!o.on){ toast(clk.ms<o.launch?o.name+' has not launched yet on this date.':o.name+'’s drawn path ends on '+fmtDay(o.end)+'. Pick an earlier date, or click one of its dated markers.'); return; }
   if(!(bodyByKey.earth.disp>0)) updateEphemeris(clk.ms);   // a jump made before the first frame
@@ -23529,7 +23537,7 @@ function updateFlight(dt,now){
   if(keys.has('arrowup')) look(0,-turn/radPerPx(),-1); if(keys.has('arrowdown')) look(0,turn/radPerPx(),-1);
   if(zoomHold) dolly(Math.exp(-zoomHold*1.5*dt));
   if(fly.anim){
-    const A=fly.anim, t=Math.min(1,(now-A.t0)/A.dur), e=ease(t), p=objPos(A.o);
+    const A=fly.anim, t=Math.max(0,Math.min(1,(now-A.t0)/A.dur)), e=ease(t), p=objPos(A.o);
     const d=Math.exp(Math.log(A.d0)+(Math.log(A.d1)-Math.log(A.d0))*e);
     fcam.position.copy(p).addScaledVector(A.dir,d);
     lookQ(fcam.position,p,_q); fcam.quaternion.copy(A.q0).slerp(_q,Math.min(1,e*1.7));
@@ -23931,6 +23939,8 @@ for(const r of MOONS){ const [par,name,a,e,w,M,i,node,P,Pap,Pnd,ra,dec,fr,rad,ep
   smoons.push({kind:'smoon',sp:1,id:'m-'+name.toLowerCase().replace(/[^a-z0-9]+/g,''),name,parent,a,e:e||0,w:w||0,M0:M||0,i:i||0,node:node||0,P,Pap,Pnd,fr,rad,ep,eph,frame:fr?poleFrame(ra,dec):null,pos:new V3(),ecl:new V3(),u:new V3(),v:new V3(),retro:i>90}); }
 for(const r of MOONS_SB){ const [par,name,a,e,w,M,i,node,P,,,,,fr,rad,ep,eph,size,src]=r; const parent=cometById[par]; if(!parent) continue;
   smoons.push({kind:'smoon',sp:1,id:'m-'+name.toLowerCase().replace(/[^a-z0-9]+/g,''),name,parent,a,e:e||0,w:0,M0:0,i:i||0,node:0,P:P||(name==='Dactyl'?0.83:null),fr:3,rad:null,size,src,ep,eph,frame:null,pos:new V3(),ecl:new V3(),u:new V3(),v:new V3(),rough:true}); }
+/* Io's and Europa's closest points to Jupiter drift backwards (they are held by the Io, Europa, Ganymede resonance), so their listed precession runs the other way. Checked against Astronomy Engine: under 2 degrees off through 2026. */
+for(const m of smoons) if(m.parent===bodyByKey.jupiter&&(m.name==='Io'||m.name==='Europa')&&m.Pap>0) m.Pap=-m.Pap;
 const smoonById=Object.fromEntries(smoons.map(m=>[m.id,m]));
 const PLANET_R={mars:3389.5,jupiter:69911,saturn:58232,uranus:25362,neptune:24622,pluto:1188.3};
 const _mo=new V3(), _mq=new V3();
@@ -25098,7 +25108,7 @@ function eitherFocus(o){
     if(isSkyThing(o)){ G.stopWatch&&G.stopWatch(); if((o.kind==='gal'||o.kind==='gxy'||o.kind==='sys')&&galOpen) markCard(o,true);
       if(o.kind==='fic'&&!ficOn(o)) ficSet(o.f,true);
       arrowShot(o,o.kind==='shower'?'earth':'sun'); return true; }
-    if(o.kind==='smoon'){ G.stopWatch&&G.stopWatch(); flyTo(o); if(fly.anim) fly.anim.d1=Math.max((o.parent&&o.parent.disp||0.001)*3.5,2e-6); return true; }
+    if(o.kind==='smoon'){ G.stopWatch&&G.stopWatch(); flyTo(o); if(fly.anim) fly.anim.d1=typeof moonView==='function'?moonView(o):Math.max((o.parent&&o.parent.disp||0.001)*3.5,2e-6); return true; }
     return false;
   }
   if(o.kind==='event'){ setClock(o.t,'Clock set to '+fmtDay(o.t)+': '+o.name); clk.play=false; updateEphemeris(clk.ms); focus(o.parent); return true; }
@@ -25388,7 +25398,8 @@ if(typeof SKY2==='object') SKY2.focusMode={fz,fzKeyNow,fzMatch,get level(){ retu
 #findList .fn{padding:6px 14px;color:#8a9db4;font-size:12px;font-style:italic}
 #findList .fx{padding:10px 14px;color:#b9c8da}`; document.head.appendChild(st); }
 
-const findX={items:null,shown:[],act:-1,open:false};
+const findX={items:null,shown:[],act:-1,open:false,inp:null,pri:null};
+const findInp=()=>findX.inp||$('#findIn');
 const fNorm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
 function findBuild(){
   const groups=[], add=(label,rows,opts)=>{ if(rows.length) groups.push(Object.assign({label,rows},opts||{})); };
@@ -25419,7 +25430,7 @@ function findBuild(){
 }
 const findList=document.createElement('div'); findList.id='findList'; findList.setAttribute('role','listbox'); findList.setAttribute('aria-label','Everything on the map'); document.body.appendChild(findList);
 function findPlace(){
-  const inp=$('#findIn'), r=inp.getBoundingClientRect(), vw=innerWidth, vh=innerHeight, pad=8;
+  const inp=findInp(), r=inp.getBoundingClientRect(), vw=innerWidth, vh=innerHeight, pad=8;
   const w=Math.min(vw-pad*2,Math.max(r.width,300));
   let x=Math.min(Math.max(pad,r.right-w),vw-w-pad);
   const below=vh-r.bottom-pad, above=r.top-pad, down=below>=260||below>=above;
@@ -25429,9 +25440,10 @@ function findPlace(){
 }
 function findRender(){
   if(!findX.items) findX.items=findBuild();
-  const q=fNorm($('#findIn').value).trim(), words=q.split(/\s+/).filter(Boolean);
+  const q=fNorm(findInp().value).trim(), words=q.split(/\s+/).filter(Boolean);
   let html='', n=0; findX.shown=[]; findX.act=-1;
-  for(const g of findX.items){
+  const pri=findX.pri, order=pri?findX.items.filter(g=>pri(g.label)).concat(findX.items.filter(g=>!pri(g.label))):findX.items;
+  for(const g of order){
     if(g.typeOnly&&q.length<2){ html+=`<div class="fg">${g.label}<b>${g.rows.length.toLocaleString('en-US')}</b></div><div class="fn">Type a name to search these</div>`; continue; }
     let rows=words.length?g.rows.filter(r=>words.every(w=>r.n.includes(w))):g.rows;
     if(!rows.length) continue;
@@ -25440,37 +25452,706 @@ function findRender(){
     for(const r of rows){ html+=`<div class="fr" role="option" data-i="${n}">${esc(r.t)}${r.s?`<span>${esc(r.s)}</span>`:''}</div>`; findX.shown.push(r); n++; }
     if(more>0) html+=`<div class="fn">${more.toLocaleString('en-US')} more: type more of the name</div>`;
   }
-  if(!n&&q) html+=`<div class="fx">Nothing on the map matches “${esc($('#findIn').value)}”.</div>`;
+  if(!n&&q) html+=`<div class="fx">Nothing on the map matches “${esc(findInp().value)}”.</div>`;
   findList.innerHTML=html; findList.scrollTop=0; findPlace();
 }
-function findOpen(){ findX.open=true; findList.classList.add('on'); $('#findIn').setAttribute('aria-expanded','true'); findRender(); }
-function findClose(){ findX.open=false; findList.classList.remove('on'); const i=$('#findIn'); if(i) i.setAttribute('aria-expanded','false'); }
-function findPick(i){ const r=findX.shown[i]; if(!r) return; findClose(); const inp=$('#findIn'); inp.value=''; inp.blur();
+function findOpen(inp,pri){ if(inp&&inp.nodeType===1){ findX.inp=inp; findX.pri=pri||null; } else if(!findX.inp){ findX.inp=$('#findIn'); findX.pri=null; }
+  findX.open=true; findList.classList.add('on'); findInp().setAttribute('aria-expanded','true'); findRender(); }
+function findClose(){ findX.open=false; findList.classList.remove('on'); const i=findInp(); if(i) i.setAttribute('aria-expanded','false'); }
+function findPick(i){ const r=findX.shown[i]; if(!r) return; findClose(); const inp=findInp(); if(inp.id==='findIn') inp.value=''; inp.blur();
   if(r.go) r.go(); else if(r.o) focus(r.o);
   if(innerWidth<=700||coarse){ panel.classList.remove('open'); menuBtn.setAttribute('aria-expanded',false); } }
 function findAct(d){ const rows=findList.querySelectorAll('.fr'); if(!rows.length) return;
   if(findX.act>=0&&rows[findX.act]) rows[findX.act].classList.remove('act');
-  findX.act=(findX.act+d+rows.length)%rows.length; const el=rows[findX.act]; el.classList.add('act'); el.scrollIntoView({block:'nearest'}); }
+  findX.act=(findX.act+d+rows.length)%rows.length; const el=rows[findX.act]; el.classList.add('act'); if(el.scrollIntoView) el.scrollIntoView({block:'nearest'}); }
 { const sel=$('#jump'), cap=sel.previousElementSibling;
   if(cap&&cap.classList.contains('lab')) cap.textContent='Find anything on the map';
   sel.insertAdjacentHTML('beforebegin','<div id="findWrap"><input type="search" id="findIn" autocomplete="off" spellcheck="false" placeholder="Pick from the list or type a name" role="combobox" aria-autocomplete="list" aria-controls="findList" aria-expanded="false" aria-label="Find anything on the map"></div>');
   sel.style.display='none';   // kept for the old links and tests; the list above holds the same targets and more
   const inp=$('#findIn');
-  inp.addEventListener('focus',findOpen); inp.addEventListener('click',()=>{ if(!findX.open) findOpen(); });
-  inp.addEventListener('input',()=>{ if(!findX.open) findOpen(); else findRender(); });
+  inp.addEventListener('focus',()=>findOpen(inp)); inp.addEventListener('click',()=>{ if(!findX.open) findOpen(inp); });
+  inp.addEventListener('input',()=>{ if(!findX.open) findOpen(inp); else findRender(); });
   inp.addEventListener('keydown',e=>{
-    if(e.key==='ArrowDown'){ e.preventDefault(); if(!findX.open) findOpen(); findAct(1); }
+    if(e.key==='ArrowDown'){ e.preventDefault(); if(!findX.open) findOpen(inp); findAct(1); }
     else if(e.key==='ArrowUp'){ e.preventDefault(); findAct(-1); }
     else if(e.key==='Enter'){ e.preventDefault(); findPick(findX.act>=0?findX.act:0); }
     else if(e.key==='Escape'){ findClose(); inp.blur(); } });
   findList.addEventListener('mousedown',e=>e.preventDefault());   // keep the box focused while scrolling the list
   findList.addEventListener('click',e=>{ const r=e.target.closest('.fr'); if(r) findPick(+r.dataset.i); });
-  document.addEventListener('pointerdown',e=>{ if(findX.open&&!findList.contains(e.target)&&e.target!==inp) findClose(); },true);
-  inp.addEventListener('blur',()=>setTimeout(()=>{ if(document.activeElement!==inp) findClose(); },150));
+  document.addEventListener('pointerdown',e=>{ if(findX.open&&!findList.contains(e.target)&&e.target!==findInp()) findClose(); },true);
+  inp.addEventListener('blur',()=>setTimeout(()=>{ if(findX.inp===inp&&document.activeElement!==inp) findClose(); },150));
   addEventListener('resize',()=>{ if(findX.open) findPlace(); });
-  panel.addEventListener('scroll',()=>{ if(findX.open) findPlace(); });
+  document.addEventListener('scroll',e=>{ if(findX.open&&e.target!==findList) findPlace(); },true);
 }
-if(typeof SKY2==='object') SKY2.find={findX,findOpen,findClose,findRender,findPick};
+/* v9.3: the same list drops down from the gallery's search boxes too. The box still narrows its own list as before;
+   the drop-down puts that tab's own kind first (launches, or the open show's places), then everything else on the map. */
+function findAttach(inp,pri){
+  if(!inp||inp.dataset.find) return; inp.dataset.find='1';
+  inp.setAttribute('role','combobox'); inp.setAttribute('aria-controls','findList'); inp.setAttribute('aria-expanded','false');
+  const open=()=>findOpen(inp,pri());
+  inp.addEventListener('focus',open); inp.addEventListener('click',()=>{ if(!findX.open||findX.inp!==inp) open(); });
+  inp.addEventListener('input',()=>{ if(!findX.open||findX.inp!==inp) open(); else findRender(); });
+  inp.addEventListener('keydown',e=>{ if(findX.inp!==inp) return;
+    if(e.key==='ArrowDown'){ e.preventDefault(); if(!findX.open) open(); findAct(1); }
+    else if(e.key==='ArrowUp'&&findX.open){ e.preventDefault(); findAct(-1); }
+    else if(e.key==='Enter'&&findX.open&&findX.act>=0){ e.preventDefault(); findPick(findX.act); }
+    else if(e.key==='Escape'&&findX.open){ e.preventDefault(); e.stopImmediatePropagation(); findClose(); } },true);
+  inp.addEventListener('blur',()=>setTimeout(()=>{ if(findX.inp===inp&&document.activeElement!==inp) findClose(); },150));
+}
+const findPriFor=id=>id==='lSearch'?(l=>l==='Space launches'):id==='fSearch'?(l=>{ const k=typeof FBYNAME==='object'&&FBYNAME[gFilt], F=k&&FIC[k]; return F?l.startsWith('Fiction: '+F.name):l.startsWith('Fiction'); }):null;
+document.addEventListener('focusin',e=>{ const t=e.target; if(t&&(t.id==='lSearch'||t.id==='fSearch')&&!t.dataset.find){ findAttach(t,()=>findPriFor(t.id)); findOpen(t,findPriFor(t.id)); } });
+for(const id of ['lSearch','fSearch']){ const el=document.getElementById(id); if(el) findAttach(el,()=>findPriFor(id)); }
+if(typeof SKY2==='object') SKY2.find={findX,findOpen,findClose,findRender,findPick,findAttach};
+
+/* v9.3: the place search shows a pick list as soon as it opens: where you are now, places you picked before, and the rocket launch sites on the map. */
+const LOC_HIST='ue-obsHist';
+const locHist=()=>{ try{ const a=JSON.parse(localStorage.getItem(LOC_HIST)||'[]'); return Array.isArray(a)?a.filter(o=>o&&isFinite(o.lat)&&isFinite(o.lon)).slice(0,8):[]; }catch(err){ return []; } };
+{ const _so=setObs; setObs=function(o,quiet){ const r=_so.apply(this,arguments);
+    if(!quiet&&o&&isFinite(+o.lat)&&isFinite(+o.lon)){ const h=locHist().filter(x=>Math.abs(x.lat-o.lat)>1e-4||Math.abs(x.lon-o.lon)>1e-4);
+      h.unshift({name:o.name||'',adm:o.adm||'',cc:o.cc||'',lat:+o.lat,lon:+o.lon}); try{ localStorage.setItem(LOC_HIST,JSON.stringify(h.slice(0,8))); }catch(err){} }
+    return r; }; }
+const locPicks=[];
+{ const _rl=renderLoc; renderLoc=function(){
+    if(locQ.value.trim()) return _rl.apply(this,arguments);
+    _rl.apply(this,arguments); locPicks.length=0;
+    const row=(o,sub)=>{ locPicks.push(o); return `<button role="option" data-p="${locPicks.length-1}">${esc2(o.name||(fmtLat(o.lat)+', '+fmtLon(o.lon)))}<small>${esc2(sub)}</small></button>`; };
+    let html='';
+    const hist=locHist(); if(hist.length) html+='<div class="msg lg">Places you picked before</div>'+hist.map(o=>row(o,[o.adm,o.cc&&regionName(o.cc)].filter(Boolean).concat(fmtLat(o.lat)+', '+fmtLon(o.lon)).join(' · '))).join('');
+    const seen=new Set(), sites=[]; for(const k in LSITES){ const [la,lo,n]=LSITES[k]; if(seen.has(n)) continue; seen.add(n); sites.push({name:n,lat:la,lon:lo}); }
+    sites.sort((a,b)=>a.name.localeCompare(b.name));
+    html+='<div class="msg lg">Rocket launch sites</div>'+sites.map(o=>row(o,'launch site · '+fmtLat(o.lat)+', '+fmtLon(o.lon))).join('');
+    html+='<div class="msg">Or type any town or city: 144,521 places.</div>';
+    locList.insertAdjacentHTML('beforeend',html); }; }
+locList.addEventListener('click',e=>{ const b=e.target.closest('button[data-p]'); if(!b) return; const o=locPicks[+b.dataset.p]; if(!o) return; setObs(Object.assign({},o)); closeLoc(); });
+{ const st=document.createElement('style'); st.textContent='#locList .msg.lg{color:#8fd3ff;font-size:11px;letter-spacing:.04em;text-transform:uppercase;padding:10px 2px 4px}'; document.head.appendChild(st); }
+
+/* ---------- v9.3: moons as true-size globes ----------
+   Every moon with a measured size becomes a sphere (or a measured ellipsoid) of its real radius, in the same scale as its planet,
+   so sizes are right against the planet in both scale modes. In the enlarged view the distances are still squeezed (see moonDisp).
+   Moons that keep one face to their planet are turned so that face, longitude 0, points at the planet, with north up the orbit pole. */
+const MG={lo:new THREE.SphereGeometry(1,28,18),hi:new THREE.SphereGeometry(1,72,48)};
+// plain colours from each moon's overall look, used until a real surface map is loaded
+const MOON_TINT={Io:'#d8c26a',Europa:'#d9d2c4',Ganymede:'#a9a196',Callisto:'#6f675e',Titan:'#d29a4a',Enceladus:'#f4f6f8',Mimas:'#c9c6c2',Tethys:'#dcd9d4',
+  Dione:'#cfccc7',Rhea:'#c4c0ba',Iapetus:'#a59886',Hyperion:'#b3a58f',Phoebe:'#4e4a45',Triton:'#d9cbc0',Charon:'#9a948e',Miranda:'#b9b6b2',Ariel:'#bdb9b4',
+  Umbriel:'#77736e',Titania:'#aea9a2',Oberon:'#9e978e',Phobos:'#6a5f56',Deimos:'#8a7d70',Amalthea:'#a0533c',Proteus:'#6c6a68',Nereid:'#8d8a86'};
+const _mbN=new V3(), _mbX=new V3(), _mbY=new V3(), _mbZ=new V3(), _mbM=new THREE.Matrix4(), _mbR=new V3(), _mbR2=new V3();
+function mbRadius(m){
+  if(m.rad) return m.rad;
+  if(m.size==null) return 0;
+  if(typeof m.size==='number') return m.size/2;
+  const xs=String(m.size).match(/[\d.]+/g); if(!xs) return 0;
+  if(/x/.test(m.size)) return xs.slice(0,3).reduce((a,b)=>a+ +b,0)/Math.min(3,xs.length)/2;
+  return (+xs[0]+(xs[1]?+xs[1]:+xs[0]))/4;   // a range like 40 to 100 km across: the middle, as a radius
+}
+const mBodies=[];
+for(const m of smoons){
+  const r=mbRadius(m); if(!(r>0)) continue;
+  m.rkmM=r; m.roughSize=!m.rad; m.mr=r/AU_KM*Math.max(S.scale,1);
+  const big=r>=150, mat=new THREE.MeshStandardMaterial({color:new THREE.Color(MOON_TINT[m.name]||(r>=150?'#c8c4be':'#8f8780')),roughness:1,metalness:0});
+  const mesh=new THREE.Mesh(big?MG.hi:MG.lo,mat); mesh.matrixAutoUpdate=false; mesh.visible=false; mesh.frustumCulled=true; mesh.renderOrder=1;
+  solar.add(mesh); m.mesh=mesh; m.mat=mat; m.tri=null;
+  const Rp=m.parent.kind==='body'?(PLANET_R[m.parent.key]||m.parent.rkm):0;
+  // keeps one face to its planet: the regular moons on near-circular, prograde orbits. Hyperion tumbles, so it is left out
+  m.sync=m.parent.kind==='body'&&!m.retro&&!m.rough&&m.e<0.2&&Rp>0&&m.a/Rp<80&&m.name!=='Hyperion';
+  mBodies.push(m);
+}
+/* measured triaxial sizes (full lengths in km: longest, middle, shortest), from each moon's Wikipedia infobox, CC BY-SA 4.0.
+   Drawn as ellipsoids with the long axis toward the planet and the short one along the pole, which is how locked lumpy moons sit */
+const MOON_TRI={Phobos:[25.90,22.60,18.32],Deimos:[16.08,11.78,10.22],Amalthea:[252,146,126],Hyperion:[361.8,258.0,204.0],Proteus:[424,390,396],
+  Janus:[203.4,185.8,149.0],Epimetheus:[129.6,116.2,107.0],Prometheus:[137.0,81.0,56.2],Pandora:[103.0,79.0,63.0],Mimas:[415.6,393.4,381.2]};
+for(const m of mBodies){ const t=MOON_TRI[m.name]; if(t){ const s=t.slice().sort((x,y)=>y-x); m.tri=[s[0]/2,s[1]/2,s[2]/2]; m.triTxt=t.join(' × ')+' km'; } }
+const mbSz=smoonPts.geometry.attributes.size, mbSz0=Float32Array.from(mbSz.array);
+const smoonIdx=new Map(smoons.map((m,i)=>[m,i]));
+function mbNormal(m,ms){   // orbit pole in scene axes, from two nearby points on the orbit
+  if(m._nMs!=null&&Math.abs(ms-m._nMs)<6*3600e3&&m._n) return m._n;
+  moonRel(m,ms,_mbR); moonRel(m,ms+(m.P||1)*DAY/50,_mbR2);
+  const n=toScene(new V3().crossVectors(_mbR,_mbR2).normalize(),new V3());
+  m._n=n; m._nMs=ms; return n;
+}
+let mbSizeDirty=false;
+function updateMoonBodies(){
+  const on=state.mode==='solar'&&moonsVisible(), ms=clk.ms, tanH=Math.tan(fcam.fov*D2R/2);
+  let changed=false;
+  for(const m of mBodies){
+    const show=on&&(moonNear(m)||m===selected||(fly.follow===m));
+    const mesh=m.mesh, i=smoonIdx.get(m);
+    if(!show){ if(mesh.visible){ mesh.visible=false; } if(mbSz.array[i]!==mbSz0[i]){ mbSz.array[i]=mbSz0[i]; changed=true; } continue; }
+    const r=m.rkmM/AU_KM*Math.max(S.scale,1)*(S.scale<=1?1:1); m.mr=r;
+    // orientation: x toward the planet (longitude 0 faces it), y along the orbit pole (north)
+    _mbX.copy(m.parent.pos).sub(m.pos); if(_mbX.lengthSq()<1e-30) _mbX.set(1,0,0); _mbX.normalize();
+    const n=mbNormal(m,ms); _mbY.copy(n).addScaledVector(_mbX,-n.dot(_mbX)); if(_mbY.lengthSq()<1e-12) _mbY.set(0,1,0); _mbY.normalize();
+    if(!m.sync){ const a=(ms/DAY)*0.37+i; _mbX.applyAxisAngle(_mbY,a%TAU); }   // spin not known: turned slowly so it does not look locked
+    _mbZ.crossVectors(_mbX,_mbY);
+    const t=m.tri; const sx=t?t[0]/m.rkmM:1, sy=t?t[2]/m.rkmM:1, sz=t?t[1]/m.rkmM:1;   // long axis toward the planet, shortest along the pole
+    _mbM.makeBasis(_mbX.clone().multiplyScalar(r*sx),_mbY.clone().multiplyScalar(r*sy),_mbZ.clone().multiplyScalar(r*sz)).setPosition(m.pos);
+    mesh.matrix.copy(_mbM); mesh.matrixWorldNeedsUpdate=true; mesh.visible=true;
+    // once the globe is bigger than its dot, hide the dot
+    const d=fcam.position.distanceTo(m.pos), px=d>0?r/(d*tanH)*H/2:1e9, want=px>2.2?0:mbSz0[i];
+    if(mbSz.array[i]!==want){ mbSz.array[i]=want; changed=true; }
+  }
+  if(changed) mbSz.needsUpdate=true;
+  // let the camera come right up to a small moon without cutting into it
+  const f=fly.follow, near=f&&f.kind==='smoon'&&f.mr?Math.min(1e-7,Math.max(1e-12,(fly.dist-f.mr)*0.2)):1e-7;
+  if(Math.abs(fcam.near-near)>near*0.05){ fcam.near=near; fcam.updateProjectionMatrix(); }
+}
+{ const _um=SKY2.updateMoons||updateMoons; SKY2.updateMoons=function(ms){ _um(ms); updateMoonBodies(); }; }
+{ const _gf=guideFrame; guideFrame=function(dt){ _gf(dt); updateMoonBodies(); }; }
+// fly in close enough to see the globe, not just its planet
+const moonView=o=>{ const r=o.rkmM?o.rkmM/AU_KM*Math.max(S.scale,1):0; return r?Math.max(r*7,3e-9):Math.max((o.parent&&o.parent.disp||0.001)*3.5,2e-6); };
+FOCUS2.smoon=function(o){ if(state.mode!=='solar') setMode('solar'); G.stopWatch&&G.stopWatch(); flyTo(o); if(fly.anim) fly.anim.d1=moonView(o); selected=o; showTip(o); };
+if(typeof SKY2==='object') SKY2.moonBodies={mBodies,updateMoonBodies};
+// what the popup says about the globe: its size, how true it is to scale, and which way it faces
+{ const _t=TIP2.smoon; TIP2.smoon=function(m,row){ let h=_t(m,row); if(!m.mesh) return h;
+  const pn=m.parent.name, rk=m.rkmM<20?m.rkmM.toFixed(1):Math.round(m.rkmM).toLocaleString('en-US');
+  let p=`<p class="note">Drawn as a globe at its real size next to ${pn}: ${m.roughSize?'about ':''}${rk} km in radius${m.tri?', with its measured shape, '+m.triTxt+' across':''}.`;
+  p+=m.sync?` It keeps the same face toward ${pn} (tidally locked), and is turned that way here.`:m.name==='Hyperion'?' It tumbles without a fixed spin, so the way it faces here is not real.':' Its spin is not modelled, so the way it faces here is not real.';
+  p+=S.scale>1?` Sizes are true against ${pn}, but distances are shortened in the enlarged view. Pick True scale for real spacing.`:' Sizes and distances are both true to scale here.';
+  p+=' The surface is a plain colour for now.</p>';
+  const cr=m.tri?' Shape: Wikipedia infobox, CC BY-SA 4.0.':'';
+  return h.includes('<div class="credit">')?h.replace('<div class="credit">',p+'<div class="credit">').replace(/(<div class="credit">[\s\S]*?)(<\/div>)(?![\s\S]*<div class="credit">)/,(x,a,b)=>a+cr+b):h+p; }; }
+if(typeof SKY2==='object') SKY2.moonRel=moonRel;
+
+const FEAT_DATA={"mars":[["Olympus Mons",18.65,-133.8,600,"volcano","The tallest known volcano in the solar system, with about 22 km of local relief above the plains.","Olympus Mons"],["Valles Marineris",-13.9,-59.2,4000,"canyon","A system of canyons more than 4,000 km long, just south of the Martian equator.","Valles Marineris"],["Hellas Planitia",-42.4,70.5,2300,"impact basin","A giant impact basin about 7 km deep, holding the lowest ground on Mars.","Hellas Planitia"],["Argyre Planitia",-49.7,-44.0,1700,"impact basin","A large impact basin in the southern highlands of Mars.","Argyre Planitia"],["Arsia Mons",-8.35,-120.09,435,"volcano","The southernmost of the three Tharsis Montes shield volcanoes.","Arsia Mons"],["Pavonis Mons",1.48,-112.97,375,"volcano","The middle of the three Tharsis Montes, sitting almost on the Martian equator.","Pavonis Mons"],["Ascraeus Mons",11.92,-104.08,480,"volcano","The northernmost and tallest Tharsis Montes volcano, with a summit about 18 km above datum.","Ascraeus Mons"],["Elysium Mons",25.02,147.21,240,"volcano","The main volcano of the Elysium volcanic province in the eastern hemisphere of Mars.","Elysium Mons"],["Gale crater",-5.4,137.8,154,"crater","An impact crater with a tall central mound, explored by the Curiosity rover since 2012.","Gale (crater)"],["Jezero crater",18.38,77.58,45,"crater","A crater that once held a lake, with an old river delta explored by Perseverance.","Jezero (crater)"],["Curiosity landing site (Bradbury Landing)",-4.59,137.44,null,"landing site","Curiosity touched down here inside Gale crater on August 6, 2012.","Curiosity (rover)"],["Perseverance landing site (Octavia E. Butler Landing)",18.44,77.45,null,"landing site","Perseverance landed here on the floor of Jezero crater on February 18, 2021.","Perseverance (rover)"],["Viking 1 landing site",22.27,-47.95,null,"landing site","Viking 1 landed in western Chryse Planitia on July 20, 1976.","Viking 1"],["Viking 2 landing site",47.64,134.29,null,"landing site","Viking 2 landed on Utopia Planitia on September 3, 1976.","Viking 2"],["Mars Pathfinder landing site",19.1,-33.25,null,"landing site","Pathfinder and its Sojourner rover landed in Ares Vallis on July 4, 1997.","Mars Pathfinder"],["Utopia Planitia",46.7,117.5,3300,"plain","A vast northern plain filling an impact basin about 3,300 km across.","Utopia Planitia"],["Planum Boreum",88.0,15.0,1200,"ice cap","The north polar plateau of Mars, topped by the northern polar ice cap.","Planum Boreum"],["Planum Australe",-83.9,160.0,null,"ice cap","The south polar plain of Mars, home to the southern polar ice cap.","Planum Australe"],["Syrtis Major Planum",8.4,69.5,1300,"plain","A dark volcanic plateau, one of the first Martian markings recorded by telescope observers.","Syrtis Major Planum"]],"moon":[["Apollo 11 (Tranquility Base)",0.67,23.47,null,"landing site","Armstrong and Aldrin made the first crewed Moon landing here on July 20, 1969.","Apollo 11"],["Apollo 12 landing site",-3.01,-23.42,null,"landing site","Apollo 12 landed in the Ocean of Storms in November 1969.","Apollo 12"],["Apollo 14 landing site",-3.65,-17.47,null,"landing site","Apollo 14 landed in the Fra Mauro highlands in February 1971.","Apollo 14"],["Apollo 15 landing site",26.13,3.63,null,"landing site","Apollo 15 landed beside Hadley Rille and the Apennine Mountains in July 1971.","Apollo 15"],["Apollo 16 landing site",-8.97,15.5,null,"landing site","Apollo 16 landed in the Descartes Highlands in April 1972.","Apollo 16"],["Apollo 17 landing site",20.19,30.77,null,"landing site","The last crewed Moon landing, in the Taurus-Littrow valley in December 1972.","Apollo 17"],["Tycho",-43.31,-11.36,85,"crater","A young crater about 108 million years old with bright rays across the near side.","Tycho (lunar crater)"],["Copernicus",9.62,-20.08,93,"crater","A prominent rayed crater about 800 million years old.","Copernicus (lunar crater)"],["Mare Tranquillitatis",8.5,31.4,876,"sea","A dark lava plain where Apollo 11 made the first crewed landing.","Mare Tranquillitatis"],["Mare Imbrium",32.8,-15.6,1145,"sea","One of the largest lunar maria, a dark lava plain filling a huge impact basin.","Mare Imbrium"],["South Pole-Aitken basin",-53.0,-169.0,2500,"impact basin","A giant far-side impact basin, one of the largest known in the solar system.","South Pole–Aitken basin"],["Shackleton",-89.67,129.78,21.0,"crater","A crater at the lunar south pole whose floor lies in permanent shadow.","Shackleton (crater)"],["Von Kármán (Chang'e 4 landing crater)",-44.45,176.25,186.35,"crater","Far-side crater where China's Chang'e 4 and Yutu-2 rover landed on January 3, 2019; crater centre given.","Von Kármán (lunar crater)"],["Chandrayaan-3 landing site (Shiv Shakti Point)",-69.37,32.32,null,"landing site","India's Vikram lander touched down here near the south polar region on August 23, 2023.","Chandrayaan-3"]],"mercury":[["Caloris Planitia",30.5,161.2,1550,"impact basin","One of the largest impact basins in the solar system, floored by smooth plains.","Caloris Planitia"],["Rachmaninoff",27.6,57.6,290,"impact basin","A peak-ring impact basin with an unusually young, smooth floor.","Rachmaninoff (crater)"],["Beethoven",-20.0,-124.0,630,"impact basin","One of the largest impact basins on Mercury.","Beethoven (crater)"],["Kuiper",-11.35,-31.23,62,"crater","A young crater with bright rays, named for astronomer Gerard Kuiper.","Kuiper (Mercurian crater)"],["Chao Meng-Fu",-87.3,-132.4,167,"crater","A large south polar crater whose permanently shadowed floor may hold ice.","Chao Meng-Fu (crater)"],["Prokofiev",86.0,63.7,112,"crater","A north polar crater where MESSENGER data indicate water ice in permanent shadow.","Prokofiev (crater)"]],"venus":[["Maxwell Montes",65.2,3.3,797,"mountain range","The highest mountains on Venus, rising about 11 km.","Maxwell Montes"],["Ishtar Terra",70.4,27.5,5610,"highland","One of the two main highland regions of Venus, in the far north.","Ishtar Terra"],["Aphrodite Terra",-10.0,100.0,10000,"highland","The largest highland region on Venus, stretching along the equator.","Aphrodite Terra"],["Maat Mons",0.5,-165.4,395,"volcano","The highest volcano on Venus, about 8 km above the mean planetary radius.","Maat Mons"],["Venera 7 landing site",-5.0,-9.0,null,"landing site","Venera 7 landed on December 15, 1970, the first spacecraft to send data from another planet's surface.","Venera 7"],["Venera 13 landing site",-7.5,-57.0,null,"landing site","Venera 13 landed just east of Phoebe Regio on March 1, 1982.","Venera 13"]],"io":[["Loki Patera",13.0,51.2,202,"volcano","A huge volcanic depression holding a lava lake, the most powerful volcano on Io.","Loki Patera"],["Tvashtar Paterae",62.76,-123.53,null,"volcano","A group of volcanic craters near Io's north pole that produced plumes over 300 km high.","Tvashtar Paterae"],["Prometheus",-1.52,-153.94,28,"volcano","A long-lived volcano whose dust plume rises about 75 to 100 km.","Prometheus (volcano)"],["Amirani",24.46,-114.68,37,"volcano","A volcano feeding a compound lava flow about 330 km long.","Amirani (volcano)"],["Boösaule Montes",-3.68,90.92,547,"mountain range","The tallest mountains on Io, reaching about 17.5 to 18.2 km.","List of mountains on Io"],["Ionian Mons",8.62,123.43,159,"mountain","A large mountain on Io rising about 12.7 km.","List of mountains on Io"],["Euboea Montes",-48.88,21.23,440,"mountain range","A southern mountain range rising up to about 13.4 km.","List of mountains on Io"]],"europa":[["Conamara Chaos",9.7,87.3,null,"chaos terrain","A region of broken, shifted ice blocks set in a rough icy matrix.","Conamara Chaos"],["Pwyll",-25.2,88.6,45,"crater","One of Europa's youngest large craters, surrounded by bright rays.","Pwyll (crater)"],["Thera Macula",-46.7,178.8,95,"chaos terrain","A dark region of disrupted ice in Europa's southern hemisphere.","List of geological features on Europa"],["Thrace Macula",-45.9,-172.1,180.2,"chaos terrain","A large dark region of disrupted terrain near Thera Macula.","List of geological features on Europa"],["Tyre",33.6,-146.6,149,"impact basin","A multi-ring impact structure with concentric ridges and troughs.","List of geological features on Europa"],["Callanish",-16.7,25.5,107,"impact basin","A multi-ring impact structure in Europa's southern hemisphere.","List of geological features on Europa"]],"ganymede":[["Galileo Regio",47.0,-129.6,4439,"dark region","A huge dark, ancient region in Ganymede's northern hemisphere.","Galileo Regio"],["Tros",11.14,-27.26,94,"crater","A bright rayed crater, among the most prominent on Ganymede.","Tros (crater)"],["Osiris",-38.0,-166.31,107,"crater","A crater with an extensive system of bright rays.","Osiris (Ganymede crater)"],["Enki Catena",38.83,-13.87,160,"crater chain","A straight chain of craters about 160 km long.","List of geological features on Ganymede"],["Uruk Sulcus",0.8,-160.3,2200,"grooved terrain","A broad band of bright, grooved terrain near Ganymede's equator.","List of geological features on Ganymede"],["Nicholson Regio",-33.1,-6.4,3900,"dark region","A large dark region in Ganymede's southern hemisphere.","List of geological features on Ganymede"],["Marius Regio",2.5,172.3,4940,"dark region","A large dark region straddling Ganymede's equator.","List of geological features on Ganymede"],["Memphis Facula",14.1,-131.9,361,"bright patch","A bright, flat patch that marks an ancient impact site.","List of geological features on Ganymede"]],"callisto":[["Valhalla",14.7,-56.0,3000,"impact basin","The largest multi-ring impact structure in the solar system.","List of geological features on Callisto"],["Asgard",32.2,-139.9,1400,"impact basin","A large multi-ring impact structure, the second largest on Callisto.","List of geological features on Callisto"],["Adlinda",-48.5,-35.6,840,"impact basin","A multi-ring impact structure in Callisto's southern hemisphere.","List of geological features on Callisto"],["Gipul Catena",68.5,-54.2,641,"crater chain","A long straight chain of craters in Callisto's far north.","List of geological features on Callisto"],["Utgard",45.0,-134.0,610,"impact basin","A multi-ring impact structure located near Asgard.","List of geological features on Callisto"]],"titan":[["Kraken Mare",68.0,50,1170,"sea","The largest known sea of liquid hydrocarbons on Titan.","Kraken Mare"],["Ligeia Mare",79.0,112,500,"sea","Titan's second-largest sea, mostly liquid methane, up to about 170 m deep.","Ligeia Mare"],["Ontario Lacus",-72.0,177,235,"lake","The largest lake in Titan's southern hemisphere, filled with liquid hydrocarbons.","Ontario Lacus"],["Xanadu",-15.0,-100.0,3400,"highland","A large bright region on Titan about 3,400 km across.","Xanadu (Titan)"],["Huygens landing site",-10.57,167.66,null,"landing site","The Huygens probe landed here near Adiri on January 14, 2005.","Huygens (spacecraft)"],["Selk",7.0,161,90,"crater","An impact crater about 90 km across, just north of Titan's equator.","Selk (crater)"]],"triton":[["Leviathan Patera",17.0,28.5,80,"volcanic depression","A caldera-like depression about 80 km across near Triton's equator.","Leviathan Patera"],["Ruach Planitia",28.0,24.0,175,"plain","A smooth, walled plain about 175 km across.","Ruach Planitia"],["Tuonela Planitia",34.0,14.5,400,"plain","A smooth plain measuring about 400 by 150 km.","Tuonela Planitia"],["Awib Dorsa",-7.0,-80.0,null,"ridge","A ridge on Triton just south of the equator.","List of geological features on Triton"],["Raz Fossae",8.0,21.5,null,"troughs","A set of long troughs just north of Triton's equator.","List of geological features on Triton"],["Yenisey Fossa",3.0,56.2,null,"trough","A long trough near Triton's equator.","List of geological features on Triton"],["Jumna Fossae",-13.5,44.0,null,"troughs","A set of long troughs south of Triton's equator.","List of geological features on Triton"]],"pluto":[["Sputnik Planitia",20.0,180.0,1400,"plain","A vast basin of nitrogen ice, about 1,400 by 1,200 km, in Pluto's heart-shaped region.","Sputnik Planitia"],["Belton Regio (formerly Cthulhu Macula)",0.0,90.0,3000,"dark region","A dark band about 3,000 km long along Pluto's equator.","Cthulhu Macula (redirects to Belton Regio)"],["Wright Mons",-21.36,173.24,150,"mountain","A broad mountain about 150 km wide with a large central depression.","Wright Mons"],["Tenzing Montes",-15.6,177.37,null,"mountain range","A mountain range whose highest peak rises about 6.2 km.","Tenzing Montes"],["Hillary Montes",5.0,170.0,null,"mountain range","A mountain range on Pluto rising about 3.5 km.","Hillary Montes"],["Piccard Mons",-35.26,176.79,257,"mountain","A large mountain about 257 km across and roughly 6 km tall.","Piccard Mons"],["Burney",45.68,133.79,296,"impact basin","An impact basin named for Venetia Burney, who suggested the name Pluto.","Burney (crater)"]],"charon":[["Serenity Chasma",19.0,-5.0,200,"canyon","A canyon more than 200 km long and 5 to 7 km deep.","Serenity Chasma"],["Mandjet Chasma",4.8,-65.6,385,"canyon","A canyon about 385 km long and 5 to 7 km deep.","Mandjet Chasma"],["Kubrick Mons",3.6,30.8,40,"mountain","A mountain about 40 km wide and 3 to 4 km high.","Kubrick Mons"],["Organa",55.0,-50.0,5,"crater","A small crater named after the Star Wars character Leia Organa.","Organa (crater)"]]};
+const THEO_DATA={"mars":[["An ancient ocean in the north","Debated","John Brandenburg proposed in 1987 that an ocean once filled the northern lowlands. Possible shorelines, deltas at one height and tsunami deposits support it, but the shorelines vary in height by kilometers and expected carbonates are missing. New 2026 studies of coastal shelves and manganese minerals keep the idea alive, but it remains unproven.","Mars ocean hypothesis; Zaki and Lamb 2026, Nature; Hou et al. 2026, Nature Communications",2026],["Puzzling methane","Debated","Curiosity has measured small amounts of methane in Gale crater that change with the seasons, with brief spikes in 2013 and 2019. The Trace Gas Orbiter, watching since 2018, finds essentially none above 0.05 parts per billion. Why the two disagree, and whether any methane comes from geology or life, is still unresolved.","Atmosphere of Mars; Life on Mars; Webster et al. 2018, Science",2019],["Possible signs of past life in Jezero crater","Unconfirmed","In 2024 Perseverance sampled the Cheyava Falls rock, whose leopard spots hold iron phosphate and iron sulfide minerals beside organic carbon. A 2025 paper called this a potential biosignature, since microbes make similar minerals on Earth, but nonbiological chemistry could also explain it. Confirming it needs the sample on Earth, and Mars Sample Return faces cancellation.","Cheyava Falls; Life on Mars; Hurowitz et al. 2025, Nature",2026],["Liquid water deep underground","Debated","In 2018 Mars Express radar suggested a salty lake 1.5 km under the south polar ice, but other radar saw nothing and the area may be too cold. A 2024 study of InSight quake data suggested water in rock pores 10 to 20 km down. A 2025 critique argued the data do not require it.","Water on Mars; Mars ocean hypothesis; Wright et al. 2024, PNAS; Jakosky 2025, PNAS",2025],["Sending people to Mars","Proposal","NASA's stated goal is a first crewed Mars mission in the 2030s, but no well funded plan yet reaches it. SpaceX aimed to send uncrewed Starships in 2026, then in February 2026 Elon Musk delayed Mars plans by five to seven years to focus on the Moon. No crewed launch date is firm.","Human mission to Mars; SpaceX Mars program",2026],["Terraforming Mars","Speculative idea","Terraforming means warming Mars and thickening its air so people could live outdoors. Jakosky and Edwards found in 2018 that all the carbon dioxide Mars could still release would fall far short. Later ideas, such as silica aerogel sheets (2019) or tiny warming rods made from Martian minerals (2024), exist only on paper.","Terraforming of Mars; Jakosky and Edwards 2018, Nature Astronomy; Wordsworth et al. 2019, Nature Astronomy; Ansari et al. 2024, Science Advances",2024]],"venus":[["Phosphine in the clouds","Debated","In 2020 Greaves and colleagues reported phosphine, a gas tied to life on Earth, in Venus's clouds. Other teams blamed calibration errors or sulfur dioxide, and the estimate fell about twentyfold to around 1 part per billion. Telescope work in 2024 reportedly supported a detection, but there is no consensus.","Life on Venus; Greaves et al. 2020, Nature Astronomy",2024],["Life in the clouds","Speculative idea","Since the 1960s, scientists including Carl Sagan and Harold Morowitz have suggested microbes could float in Venus's mild cloud layer. A 2021 study found the clouds far too dry for any known life, and they are mostly sulfuric acid. Lab work in 2024 and 2025 found some biological molecules survive such acid, so the idea lingers.","Life on Venus; Sagan and Morowitz 1967, Nature; Hallsworth et al. 2021",2025],["A lost ocean","Debated","Climate models, including one by Way and colleagues in 2016, suggest early Venus could have kept oceans for hundreds of millions of years or longer. A 2024 study found Venus's volcanic gases so dry that the planet was probably never wet enough to be habitable. Missions in the 2030s should help settle this.","Life on Venus; Way et al. 2016, Geophysical Research Letters; Constantinou et al. 2024, Nature Astronomy",2024],["Volcanoes active today","Strong evidence","In 2023 Herrick and Hensley found a vent on Maat Mons that grew and changed shape between Magellan radar images taken eight months apart in the early 1990s. A 2024 study of Magellan data pointed the same way. No eruption has been seen directly, and VERITAS and EnVision should look in the 2030s.","Volcanism on Venus; Herrick and Hensley 2023, Science",2024]],"moon":[["Born in a giant collision","Widely accepted","Most scientists think the Moon formed about 4.4 to 4.5 billion years ago when a body the size of Mars, called Theia, struck the young Earth, an idea revived by Hartmann and Davis in 1975. It explains the Moon's small core and the system's spin. A puzzle remains: Moon and Earth rocks have nearly identical isotopes.","Giant-impact hypothesis",2022],["Pieces of Theia inside Earth","Hypothesis","A 2023 simulation study by Yuan and colleagues suggested that remnants of Theia survive deep in Earth's mantle as two huge regions of dense rock seen in earthquake data. It is an intriguing link between the Moon's birth and Earth's interior, not a proof.","Giant-impact hypothesis; Yuan et al. 2023, Nature",2023],["Ice in dark polar craters","Strong evidence","Craters near the poles that never see sunlight are cold enough to trap ice. The LCROSS impact in 2009 kicked up water, and a 2018 study found ice signatures in shadowed areas near both poles. How much ice there is, and whether it lies in thick deposits or as thin frost mixed with soil, is uncertain.","Lunar water; Colaprete et al. 2010, Science; Li et al. 2018, PNAS",2018],["Astronauts returning with Artemis","Mission planned","Artemis II flew four astronauts around the Moon in April 2026. NASA then turned Artemis III into a lander test in Earth orbit, no earlier than late 2027. The first landing since Apollo 17 moved to Artemis IV, targeted for early 2028.","Artemis program",2026]],"mercury":[["Why the iron core is so big","Debated","Mercury's core fills most of the planet. Ideas include a giant impact that stripped away rock, heat from the young Sun that boiled rock off, or gas drag that sorted iron from lighter dust. MESSENGER found more potassium and sulfur than intense heat should allow, which may favor gas drag, but nothing is settled.","Mercury (planet)",2015],["Ice at the poles","Widely accepted","Radar in the early 1990s found bright patches in polar craters that never see sunlight, and MESSENGER confirmed water ice there in 2012. The crater floors stay colder than about 102 kelvin. Whether the ice came from comets or from gas leaking out of Mercury is still unknown.","Mercury (planet); Slade et al. 1992",2012],["BepiColombo arrives","Mission planned","The European and Japanese BepiColombo mission is due to enter orbit around Mercury in November 2026, after a thruster problem added 11 months to its trip. It will measure the solid and liquid parts of the core and study the magnetic field, which should test ideas about how Mercury formed.","BepiColombo",2026]],"jupiter":[["A fuzzy, diluted core","Strong evidence","Juno's gravity data show Jupiter's heavy elements are not packed into a small core but spread through 30 to 50 percent of its radius. One idea is that a large impact early on stirred the core; another is that it formed mixed. How it got this way is still debated.","Jupiter; Stevenson et al. 2022",2022],["The shrinking Great Red Spot","Debated","The storm was about 40,000 km long a century ago and about 16,350 km wide in 2017. Some astronomers think it could fade within decades. Others, such as Philip Marcus, argue the vortex underneath is stable and only its cloud cover is shrinking.","Great Red Spot; Jupiter; Simon et al. 2015",2019],["Not the storm Cassini saw","Hypothesis","Sanchez Lavega and colleagues argued in 2024 that the spot Giovanni Cassini watched from 1665 to 1713 was a different storm that vanished. In that view, today's Great Red Spot formed later and has been followed since 1831.","Great Red Spot; Sanchez-Lavega et al. 2024, Geophysical Research Letters",2024],["The grand tack","Hypothesis","This idea, from Walsh and colleagues in 2011, says young Jupiter drifted toward the Sun to about where Mars orbits now, then turned back outward once Saturn caught up. It would explain why Mars is small and the asteroid belt thin. Later studies question whether the turnaround works, and other explanations compete.","Grand tack hypothesis; Walsh et al. 2011, Nature",2023]],"saturn":[["Young rings or old rings","Debated","Cassini's final orbits in 2017 weighed the rings, and Iess and colleagues argued in 2019 that their low mass and clean ice point to an age under about 100 million years. Others say the massive B ring could dilute dust and stay bright for billions of years. There is still no consensus.","Rings of Saturn; Iess et al. 2019, Science",2019],["Rings that are raining away","Strong evidence","Ring material steadily falls into Saturn as charged ice and dust, called ring rain. Estimates from Keck telescope and Cassini data suggest the rings could largely vanish within roughly 100 to 300 million years. The exact rate is still uncertain.","Rings of Saturn; O'Donoghue et al. 2019",2019],["Leftovers of a lost moon","Hypothesis","Robin Canup proposed that the rings are what remains of a moon as large as Titan that was stripped as it spiraled into Saturn. A related idea, backed by 2022 simulations of a lost moon nicknamed Chrysalis, is that a moon came too close and was torn apart by tides.","Rings of Saturn",2022]],"uranus":[["Knocked on its side","Hypothesis","Uranus is tilted so far that it seems to roll along its orbit. The usual explanation is a collision with a protoplanet at least as large as Earth, and simulations by Jacob Kegerreis support an impact 3 to 4 billion years ago. The cause has not been confirmed.","Uranus",2018],["Hidden oceans in its big moons","Hypothesis","Models from 2006 suggest Titania and Oberon might keep liquid water between their rocky cores and icy shells. A 2024 study of surface cracks on Miranda suggested it had an ocean about 100 km deep within the last few hundred million years. No spacecraft has tested these ideas.","Moons of Uranus; Miranda (moon); Hussmann et al. 2006, Icarus; Strom et al. 2024, Planetary Science Journal",2024],["Voyager 2 came at an odd time","Hypothesis","Voyager 2, the only probe to visit, found a strangely lopsided magnetic bubble in 1986. A 2024 reanalysis suggested an unusual burst of solar wind had squeezed it, conditions present less than 5 percent of the time. If so, much of what we know rests on an unusual snapshot.","Uranus",2024],["A flagship mission to Uranus","Proposal","The US planetary science decadal survey made a Uranus orbiter and probe its top priority for a new large mission in 2022. It remains a recommendation for now. China has also described a small probe that would fly past Uranus around 2045.","Uranus",2022]],"neptune":[["Where its extra heat comes from","Debated","Neptune gives off about 2.6 times the energy it receives from the Sun. Heat left from its formation may explain it, but then it is hard to see why Uranus, so similar, gives off barely more than it receives. The source is still unknown.","Neptune; Pearl et al. 1991",1991],["Diamond rain","Hypothesis","About 7,000 km down, crushing pressure may break up methane and turn its carbon into diamonds that sink like hail. High pressure lab experiments in 2004 and 2010 support the idea, and suggest a liquid carbon layer. Nobody can look inside Neptune to check.","Neptune; Eggert et al. 2010",2010],["Triton, a captured world","Strong evidence","Triton orbits opposite to Neptune's spin, so it almost certainly did not form there. Most scientists think Neptune captured it from the Kuiper belt, perhaps by splitting a pair of objects, as Agnor and Hamilton proposed in 2006. Its makeup resembles Pluto's, which fits.","Triton (moon); Agnor and Hamilton 2006",2024],["Plumes and a possible ocean on Triton","Hypothesis","Voyager 2 saw plumes rising about 8 km in 1989. They may be powered by sunlight warming dark material under clear nitrogen ice, or by cryovolcanism. Heat from radioactivity and tides might keep an ocean under the ice, but no spacecraft has returned to check.","Triton (moon); Soderblom et al. 1990; Nimmo 2015; Hofgartner et al. 2022",2022]],"europa":[["A salty ocean under the ice","Strong evidence","In the late 1990s Galileo found that Europa's magnetic field responds to Jupiter's as if a salty, conducting layer lies inside, best explained by a liquid water ocean. Most geologists favor an ice shell 10 to 30 km thick over an ocean about 100 km deep.","Europa (moon); Kivelson et al. 2000, Science",2000],["Water plumes","Unconfirmed","Hubble images from 2012 hinted at water vapor near the south pole, and a 2018 reanalysis suggested Galileo flew through a plume in 1997. A 2026 study found no localized vapor and blamed earlier signals on errors in locating Europa in images. Plumes remain unconfirmed.","Europa (moon); Jia et al. 2018, Nature Astronomy",2026],["Could it host life?","Hypothesis","Europa's ocean may hold water, salts, carbon and oxidants carried down from the irradiated surface, the basic needs for life as we know it. But 2024 and 2025 studies suggest less oxygen is made than thought, and a 2026 study argued the seafloor is now geologically quiet. No life has been detected.","Europa (moon); Szalay et al. 2024, Nature Astronomy",2026],["Europa Clipper on its way","Mission planned","NASA's Europa Clipper launched in October 2024 and is due to reach Jupiter in April 2030, with 49 close Europa flybys starting in 2031. It will judge whether the ocean could be habitable; it is not built to detect life.","Europa Clipper",2026]],"enceladus":[["A global ocean","Strong evidence","Cassini gravity measurements from 2010 flybys pointed to liquid water beneath the south pole. The moon's slight wobble as it orbits Saturn shows its icy crust floats free of the rocky core, so the ocean likely covers the whole moon.","Enceladus; Iess et al. 2014, Science",2016],["Plumes from the south pole","Widely accepted","In 2005 Cassini discovered jets of water vapor and ice grains spraying from cracks near the south pole. By flying through them, Cassini sampled the ocean without landing. They are the main reason Enceladus is a top target in the search for life.","Enceladus; Porco et al. 2006, Science",2015],["Ingredients for life","Strong evidence","Plume samples contain salts, organic molecules and hydrogen gas, which points to hot water reacting with rock on the seafloor, as NASA reported in 2017. Phosphates were found in ice grains in 2023 and more organic molecules in 2025. Together they cover the main known ingredients for life.","Enceladus; Postberg et al. 2018",2025],["Could anything live there?","Hypothesis","Liquid water, chemical energy from seafloor vents and the right ingredients make Enceladus one of the best places to look for life. But no sign of life itself has been found, and nobody knows whether the ocean has existed long enough for life to start.","Enceladus",2025],["Going back with an orbiter and lander","Proposal","In 2024 ESA made an Enceladus orbiter and lander its top priority for a future large mission, proposed to launch around 2042 and arrive around 2053. In the US, the 2022 decadal survey recommended a similar Orbilander mission. Neither is approved for flight yet.","Enceladus",2024]],"titan":[["Methane rain, rivers and seas","Widely accepted","Cassini confirmed in 2007 that Titan has lakes and seas of liquid methane and ethane, mostly near the poles. Methane falls as rain and carves rivers in a cycle like Earth's water cycle. Sunlight destroys methane, so some hidden source must refill it.","Titan (moon); Brown et al. 2010",2016],["An ocean under the ice?","Debated","Cassini found Titan flexes under Saturn's pull more than a solid moon should, which Iess and colleagues in 2012 took as a sign of a liquid water layer. But a 2025 study by Petricca and colleagues argued Titan loses tidal energy too strongly for an ocean. The question is open again.","Titan (moon); Iess et al. 2012, Science; Petricca et al. 2025, Nature",2025],["A natural lab for life's chemistry","Strong evidence","Sunlight breaks up methane and nitrogen high in Titan's air, building complex organic tholins that settle onto the surface. Lab experiments with similar gases make amino acids and nucleotide bases. Many scientists see Titan as a natural experiment in the chemistry that came before life.","Titan (moon)",2013],["Exotic life in liquid methane","Speculative idea","Chris McKay suggested in 2005 that methane based life would use up hydrogen near the surface, and a 2010 study found a hydrogen pattern that fits. A 2015 model proposed cell membranes, called azotosomes, that could work in liquid methane. Nonbiological explanations remain more likely.","Titan (moon); McKay 2005; Strobel 2010",2015],["Dragonfly","Mission planned","NASA's Dragonfly, a nuclear powered rotorcraft, is scheduled to launch in July 2028 and reach Titan in the mid 2030s. It will fly from site to site to study the surface chemistry and the steps that may come before life.","Titan (moon)",2023]],"ganymede":[["A buried ocean","Strong evidence","Galileo flybys around 2000 found Ganymede's magnetic field reacts to Jupiter's as if a salty, conducting ocean lies beneath the ice. In 2015 Hubble tracked how its auroras sway, and the motion confirmed the ocean. It may be the largest ocean in the solar system.","Ganymede (moon); Kivelson et al. 2002, Icarus",2017],["Layers of ice and water","Hypothesis","A 2014 model by Vance and colleagues suggests the ocean may be stacked in layers of water and different kinds of ice, with the deepest water touching rock about 800 km down. Water touching rock would make chemistry useful for life more likely. This structure has not been tested.","Ganymede (moon); Vance et al. 2014, Planetary and Space Science",2014],["A moon with its own magnetic field","Debated","Ganymede makes its own magnetic field, most likely from a churning liquid iron core, which similar bodies lack. Why its core still churns is unclear. Extra tidal heating from past orbital resonances, or magnetism frozen into rock from an older field, are the main ideas.","Ganymede (moon); Showman and Malhotra 1999, Science",2007],["JUICE on its way","Mission planned","ESA's JUICE launched in April 2023 and swung past the Moon and Earth in 2024, Venus in 2025 and Earth again in 2026. It is due to reach Jupiter in July 2031 and to enter orbit around Ganymede in December 2034.","Jupiter Icy Moons Explorer",2026]],"io":[["Heated by tides","Widely accepted","Peale and colleagues predicted in 1979 that Jupiter's tides would heat Io, because its resonance with Europa and Ganymede keeps its orbit slightly stretched. Shortly afterward Voyager 1 found active volcanoes. Tidal heating is the accepted source of Io's heat.","Io (moon); Peale et al. 1979",1979],["A magma ocean, or not","Debated","In 2009 Khurana read Galileo magnetic data as a sign of a magma ocean about 50 km down. A 2024 study using gravity data from Juno's close flybys instead found an almost solid mantle and no magma ocean. Magma may sit in regional pockets instead, but the debate continues.","Io (moon); Khurana 2009",2024],["The biggest eruption on record","Strong evidence","On 27 December 2024 Juno saw a hot spot covering about 65,000 square km, likely the most powerful volcanic event ever recorded on Io. A 2026 analysis suggested one event spread underground across hundreds of km, fitting a solid crust over regional magma reservoirs.","Io (moon); Mura 2026",2026]],"pluto":[["An ocean under Sputnik Planitia","Debated","Sputnik Planitia, the bright icy heart, sits almost opposite Charon and has extra gravity. In 2016 teams led by Nimmo and Keane argued that dense liquid water beneath it explains both, if an impact made the basin. Other models explain it with ice alone, so the ocean is a strong but indirect inference.","Sputnik Planitia; Nimmo et al. 2016, Nature; Keane et al. 2016, Nature; Hamilton et al. 2016, Nature",2019],["Ice volcanoes","Hypothesis","In 2022 a team proposed that the huge mounds Wright Mons and Piccard Mons were built from many merged icy volcanic domes. That would mean Pluto had more internal heat than anyone expected for such a small, cold world.","Pluto",2022],["A thinning atmosphere?","Debated","Star occultations suggested Pluto's air thinned after 2016, but a 2026 analysis of ten occultations found pressure stayed roughly flat from 2015 to 2021 and dropped in 2022. Whether the air will freeze onto the ground as Pluto moves away from the Sun is unresolved.","Pluto; Sickafoose 2026",2026],["Planet or dwarf planet?","Debated","In 2006 the IAU reclassified Pluto as a dwarf planet because it has not cleared its orbital neighborhood. Alan Stern and some other planetary scientists still call it a planet, and a 2008 conference ended without agreement.","Pluto",2008]],"sun":[["Planet Nine","Hypothesis","In 2016 Batygin and Brown proposed an unseen planet several times Earth's mass far beyond Neptune, to explain why some distant icy bodies have lined up orbits. Critics say the pattern may come from where surveys happened to look. A 2025 update put it near 290 AU; it has not been found.","Planet Nine; Batygin and Brown 2016, Astronomical Journal; Siraj et al. 2025",2025],["The giant planets moved","Debated","The Nice model, published in 2005 by Gomes, Levison, Morbidelli and Tsiganis, says the giant planets formed closer together and later spread out, scattering icy bodies. It explains Jupiter's Trojans and the Kuiper belt's shape well, but its link to a late bombardment of the Moon has weakened, and no version fits everything.","Nice model; Gomes et al. 2005, Nature",2015],["The faint young Sun paradox","Debated","Sagan and Mullen pointed out in 1972 that the young Sun shone only about 70 percent as bright as today, yet early Earth had liquid water. Extra carbon dioxide and methane in the air is the leading answer, but how much is debated. Early Mars poses the same puzzle.","Faint young Sun paradox; Sagan and Mullen 1972",2021]]};
+/* ---------- v9.3: named places on the planets and moons, and a "Theories and open questions" section for each world ----------
+   Places: name, latitude, east longitude, size, kind, one line, and the Wikipedia page the position was read from
+   (Wikipedia lists the IAU Gazetteer of Planetary Nomenclature positions). They sit on the globes as small labels you can click.
+   Theories: kept apart from the facts, each with a status, a short note and its source. */
+{ const st=document.createElement('style'); st.textContent=`
+.lbl.feat{font:500 11px/1 var(--ui);color:#ffe7a8;text-shadow:0 0 4px #000,0 0 2px #000}
+.lbl.feat:before{content:'';display:inline-block;width:5px;height:5px;border-radius:50%;background:#ffd36b;margin-right:4px;vertical-align:1px;box-shadow:0 0 3px #000}
+details.fxd{margin:10px 0 4px;border-top:1px solid rgba(143,211,255,.16);padding-top:6px}
+details.fxd summary{cursor:pointer;color:#8fd3ff;font:600 12.5px/1.4 var(--ui);list-style:revert}
+details.fxd .fxl{display:flex;flex-direction:column;gap:2px;margin:6px 0}
+details.fxd .fxb{all:unset;cursor:pointer;display:block;padding:3px 6px;border-radius:6px;font:500 12.5px/1.3 var(--ui);color:#ffe7a8}
+details.fxd .fxb span{color:#8a9db4;font-size:11.5px;margin-left:6px}
+details.fxd .fxb:hover,details.fxd .fxb:focus-visible{background:rgba(255,211,107,.12)}
+details.fxd .th{margin:8px 0;padding:7px 9px;border-radius:9px;background:rgba(255,255,255,.035)}
+details.fxd .th b{display:block;font:600 12.5px/1.3 var(--ui);color:#e6eef8}
+details.fxd .th .st{display:inline-block;margin:3px 0 2px;padding:1px 7px;border-radius:9px;font:600 10.5px/1.5 var(--ui);background:rgba(143,211,255,.14);color:#bfe6ff}
+details.fxd .th .st.s-hyp{background:rgba(255,179,138,.16);color:#ffc9a8}
+details.fxd .th .st.s-acc{background:rgba(143,240,200,.15);color:#a8f2d2}
+details.fxd .th p{margin:3px 0;font-size:12.5px;line-height:1.4}
+details.fxd .th .src{font-size:11px;color:#8a9db4}`; document.head.appendChild(st); }
+
+const featOn={v:(()=>{ try{ return localStorage.getItem('ue-feat')!=='0'; }catch(err){ return true; } })()};
+const FEAT_WORLD={}, feats=[], featById={};
+function featWorldObj(key){
+  if(bodyByKey[key]) return bodyByKey[key];
+  const par={io:'jupiter',europa:'jupiter',ganymede:'jupiter',callisto:'jupiter',titan:'saturn',enceladus:'saturn',triton:'neptune',charon:'pluto'}[key];
+  return par?smoons.find(m=>m.parent===bodyByKey[par]&&m.name.toLowerCase()===key):null;
+}
+for(const key in FEAT_DATA){ const w=featWorldObj(key); if(!w) continue; FEAT_WORLD[key]=w; w.featKey=key;
+  for(const [n,lat,lon,d,kind,line,src] of FEAT_DATA[key]){
+    const la=lat*D2R, lo=lon*D2R, o={kind:'feat',sp:1,id:'f-'+key+'-'+feats.length,name:n,lat,lon,d,fkind:kind,line,src,w,key,pos:new V3(),nrm:new V3(),vis:false,loc:new V3()};
+    if(w.kind==='body'){ const ph=(lon+180)*D2R; o.loc.set(-Math.cos(ph)*Math.cos(la),Math.sin(la),Math.sin(ph)*Math.cos(la)); }   // the sphere's map: left edge 180° W, north up
+    else { const tri=key==='triton'; o.loc.set(Math.cos(la)*Math.cos(lo),(tri?-1:1)*Math.sin(la),(tri?1:-1)*Math.cos(la)*Math.sin(lo)); }   // x faces the planet (0°), y the orbit pole, 90° W leads (Triton orbits backwards)
+    feats.push(o); featById[o.id]=o; } }
+for(const key in THEO_DATA){ const w=key==='sun'?bodyByKey.sun:featWorldObj(key); if(w) w.theoKey=key; }
+feats.forEach(o=>{ o.label=mkLabel(slabels,o.name,'feat',o,6,-6,2.9,false); o.label.w=o.label.el.offsetWidth; o.label.h=o.label.el.offsetHeight; });
+slabels.sort((a,b)=>b.pri-a.pri);
+const _fC=new V3(), _fT=new V3();
+function worldR(w){ return w.kind==='body'?w.disp:(w.mesh&&w.mesh.visible?w.mr:0); }
+function updateFeats(){
+  const solar=state.mode==='solar';
+  for(const key in FEAT_WORLD){ const w=FEAT_WORLD[key], r=worldR(w), list=feats.filter(f=>f.w===w);
+    let near=false;
+    if(solar&&featOn.v&&r>0){ const c=w.kind==='body'?w.pos:_fC.setFromMatrixPosition(w.mesh.matrix), d=fcam.position.distanceTo(c);
+      near=d<r*9&&(projSize(r,d)>70||list.some(f=>f===selected||f===hover));
+      if(near){ let M;
+        if(w.kind==='body'){ w.group.updateMatrixWorld(true); M=w.mesh.matrixWorld; } else M=w.mesh.matrix;
+        for(const f of list){ f.pos.copy(f.loc).applyMatrix4(M); f.nrm.copy(f.pos).sub(c).normalize();
+          const toCam=_fT.copy(fcam.position).sub(f.pos).normalize(); f.vis=f.nrm.dot(toCam)>0.12||f===selected; } } }
+    if(!near) for(const f of list){ f.vis=false; if(f===selected&&w.kind==='body'){ /* keep a far position for the popup */ } } }
+}
+function projSize(r,d){ return r/Math.max(d,1e-15)/Math.tan(fcam.fov*D2R/2)*innerHeight/2; }   // the globe's radius on screen in pixels
+LBL2.feat=o=>o.vis;
+{ const _sp=solarPickables; solarPickables=function(){ const a=_sp(); for(const f of feats) if(f.vis) a.push([f,9,0.6]); return a; }; }
+const featUMB=updateMoonBodies;   // the plain globe update, without the place labels
+{ const _um=updateMoonBodies; updateMoonBodies=function(){ _um(); updateFeats(); }; }
+const featFly={f:null};
+function featNormal(f){ const w=f.w;   // the place's outward direction right now, wherever the camera is
+  if(w.kind==='body'){ w.group.updateMatrixWorld(true); f.pos.copy(f.loc).applyMatrix4(w.mesh.matrixWorld); f.nrm.copy(f.loc).transformDirection(w.mesh.matrixWorld); return true; }
+  const keep=selected; selected=w; featUMB(); selected=keep;
+  if(!w.mesh||!w.mesh.visible) return false;
+  f.pos.copy(f.loc).applyMatrix4(w.mesh.matrix); f.nrm.copy(f.pos).sub(_fC.setFromMatrixPosition(w.mesh.matrix)).normalize(); return true; }
+FOCUS2.feat=function(f){ const w=f.w; if(state.mode!=='solar') setMode('solar');
+  if(w.kind==='smoon') FOCUS2.smoon(w); else flyTo(w);
+  const r=w.kind==='body'?w.disp:w.mr;
+  if(fly.anim){ fly.anim.d1=Math.max(r*2.6,minDist(w)*1.05); if(featNormal(f)) fly.anim.dir.copy(f.nrm); featFly.f=f; }
+  selected=f; showTip(f); };
+{ const _uf=updateFeats; updateFeats=function(){ _uf(); const f=featFly.f; if(!f) return;
+    if(fly.anim&&fly.anim.o===f.w){ if(featNormal(f)) fly.anim.dir.lerp(f.nrm,0.08).normalize(); }
+    else featFly.f=null; }; }
+const featSize=d=>d?(d>=10?Math.round(d).toLocaleString('en-US'):(+d).toFixed(1))+' km':'';
+TIP2.feat=(f,row)=>{ const wn=f.w.name;
+  return `<h2>${esc(f.name)}</h2><div class="sub">${esc(f.fkind?f.fkind[0].toUpperCase()+f.fkind.slice(1):'Place')} on ${esc(wn)}</div><dl>${row('Latitude',Math.abs(f.lat).toFixed(2)+'° '+(f.lat>=0?'N':'S'))}${row('Longitude',fmtLon(f.lon))}${f.d?row('Size',featSize(f.d)+' across'):''}</dl><p>${esc(f.line)}</p>`+
+    `${f.key==='pluto'?'<p class="note">Pluto’s globe here is painted, so this place sits at its real latitude and longitude on a stand-in map.</p>':f.w.kind==='smoon'?'<p class="note">This moon’s globe is a plain colour for now, so the place is shown at its real spot with no map under it.</p>':''}`+
+    `<div class="credit">Position: IAU Gazetteer of Planetary Nomenclature, as listed on Wikipedia (${esc(f.src)}), CC BY-SA 4.0.</div><button class="act fxw" data-fxw="${esc(f.w.featKey)}">Show all of ${esc(wn)}</button>`; };
+const fxOpen={};
+const ST_CLASS=s=>/accepted|Strong/.test(s)?'s-acc':/Hypothesis|Speculative|Unconfirmed/.test(s)?'s-hyp':'';
+function featSections(o){ const w=o.kind==='skymoon'?o.m:o; if(!w) return '';
+  let h='';
+  const fk=w.featKey, list=fk?feats.filter(f=>f.w===w):[];
+  if(list.length){ const k=fk+':p';
+    h+=`<details class="fxd" data-fxk="${k}"${fxOpen[k]?' open':''}><summary>Named places on ${esc(w.name)} (${list.length})</summary><div class="fxl">`+
+      list.map(f=>`<button class="fxb" data-fx="${f.id}">${esc(f.name)}<span>${esc([f.fkind,featSize(f.d)].filter(Boolean).join(' · '))}</span></button>`).join('')+
+      `</div><div class="credit">Positions: IAU Gazetteer of Planetary Nomenclature, as listed on Wikipedia, CC BY-SA 4.0. Pick one to fly there; the names also show on the globe up close${state.mode==='solar'?'':' in the Solar System view'}.</div></details>`; }
+  const tk=w.theoKey, th=tk&&THEO_DATA[tk];
+  if(th&&th.length){ const k=tk+':t';
+    h+=`<details class="fxd" data-fxk="${k}"${fxOpen[k]?' open':''}><summary>${tk==='sun'?'Open questions about the solar system':'Theories and open questions'} (${th.length})</summary>`+
+      `<p class="note">These are ideas, debates and plans, kept apart from the facts above. The label says how far each one has got.</p>`+
+      th.map(([t,s,txt,src,asof])=>`<div class="th"><b>${esc(t)}</b><span class="st ${ST_CLASS(s)}">${esc(s)}</span><p>${esc(txt)}</p><div class="src">Source: ${esc(src)} (Wikipedia, CC BY-SA 4.0)${asof?', as of '+asof:''}.</div></div>`).join('')+`</details>`; }
+  return h; }
+{ const _th=tipHTML; tipHTML=function(o){ let h=_th(o); if(o&&(o.kind==='body'||o.kind==='smoon'||o.kind==='skymoon')) h+=featSections(o); return h; }; }
+tipBody.addEventListener('toggle',e=>{ const d=e.target; if(d&&d.dataset&&d.dataset.fxk) fxOpen[d.dataset.fxk]=d.open; },true);
+// the popup is rebuilt a few times a second, so act on press rather than click
+function featPress(b){ if(b.dataset.fx){ const f=featById[b.dataset.fx]; if(f) focus(f); } else { const w=FEAT_WORLD[b.dataset.fxw]; if(w) focus(w); } }
+tipBody.addEventListener('pointerdown',e=>{ if(e.button) return; const b=e.target.closest('[data-fx],[data-fxw]'); if(!b) return; e.preventDefault(); featPress(b); });
+tipBody.addEventListener('keydown',e=>{ if(e.key!=='Enter'&&e.key!==' ') return; const b=e.target.closest('[data-fx],[data-fxw]'); if(!b) return; e.preventDefault(); featPress(b); });
+// Settings switch
+{ const mw=$('#tMw'), lab=mw&&mw.closest('label'); if(lab){ const l=document.createElement('label'); l.className='t'; l.innerHTML=`Names of places on planets and moons <input type="checkbox" class="sw" id="tFeat"${featOn.v?' checked':''}>`; lab.after(l);
+  l.querySelector('input').addEventListener('change',e=>{ featOn.v=e.target.checked; try{ localStorage.setItem('ue-feat',featOn.v?'1':'0'); }catch(err){} }); } }
+if(typeof SKY2==='object') SKY2.feats={feats,featById,FEAT_WORLD,updateFeats,featOn};
+/* The Moon keeps one face toward Earth: turn its globe so the middle of the near side (0° longitude on the map) points at Earth. */
+const _mnD=new V3(), _mnQ=new THREE.Quaternion();
+{ const _ue=updateEphemeris; updateEphemeris=function(ms){ const r=_ue.apply(this,arguments);
+    const mn=bodyByKey.moon, ea=bodyByKey.earth;
+    if(mn&&ea&&mn.mesh&&mn.tiltG){ mn.group.updateMatrixWorld(true); mn.tiltG.getWorldQuaternion(_mnQ).invert();
+      _mnD.copy(ea.pos).sub(mn.pos).applyQuaternion(_mnQ); mn.mesh.rotation.y=Math.atan2(-_mnD.z,_mnD.x); }
+    return r; }; }
+
+/* ---------- How parts leave a launch (v9.3) ----------
+   Replaces the old "drop straight back and vanish" with motions that follow how each kind of part really separates:
+   strap-on boosters swing their noses out about their lower joint and tumble away; the nose fairing splits along its seam into
+   two halves that hinge open at the base and peel off; escape towers fire ahead and off to one side; spent stages fall behind
+   the still-firing rocket with a slow tumble; and in orbit, a spacecraft is pushed off its last stage at walking pace and the
+   stage drifts back. Rates are typical values chosen to look right, not measured for each flight. */
+const SEP9={ M4:new THREE.Matrix4(), A:new THREE.Matrix4(), B:new THREE.Matrix4(), q:new THREE.Quaternion(), v:new V3(), w:new V3(), box:new THREE.Box3() };
+function sep9Hash(s){ let h=2166136261; for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619); } return (h>>>0)/4294967295; }
+function sep9Kind(L,R,s,td){
+  if(s.id==='srb'||s.id==='boost') return 'booster';
+  if(s.id==='fair'||s.id==='shroud'||s.id==='nose') return 'fairing';
+  if(s.id==='les'||s.id==='las') return 'tower';
+  if(R.tIns!=null&&td>=R.tIns-0.5) return 'gentle';
+  return 'stage';
+}
+/* the chain of local matrices from part to the rocket model g (parts may sit inside groups) */
+function sep9Chain(p,g,out){ out.identity(); let n=p; while(n&&n!==g){ n.updateMatrix(); out.premultiply(n.matrix); n=n.parent; } return out; }
+/* split a fairing into two halves along its seam (the seam runs along the model's z axis; halves are +x and -x) */
+function sep9Halves(o){
+  const halves=[];
+  o.updateMatrixWorld(true); const inv=new THREE.Matrix4().copy(o.matrixWorld).invert();
+  for(const side of [1,-1]){
+    const c=o.clone(); c.visible=false; c.userData.sep9half=side;
+    c.matrixAutoUpdate=false;
+    const meshes=[]; c.traverse(n=>{ if(n.isMesh) meshes.push(n); });
+    const src=[]; o.traverse(n=>{ if(n.isMesh) src.push(n); });
+    meshes.forEach((m,i)=>{
+      const lm=new THREE.Matrix4().multiplyMatrices(inv,src[i].matrixWorld), e=lm.elements;
+      const geo=m.geometry, P=geo.parameters||{}, yx=e[4], yy=e[5], yz=e[6], upright=Math.abs(yy-Math.hypot(yx,yy,yz))<1e-6&&Math.abs(yx)<1e-6&&Math.abs(yz)<1e-6;
+      const ry=Math.atan2(-e[2],e[0]), start=side>0?-ry:Math.PI-ry;
+      if(upright&&geo.type==='CylinderGeometry') m.geometry=new THREE.CylinderGeometry(P.radiusTop,P.radiusBottom,P.height,Math.max(8,P.radialSegments>>1),P.heightSegments,P.openEnded,start,Math.PI);
+      else if(upright&&geo.type==='LatheGeometry') m.geometry=new THREE.LatheGeometry(P.points,Math.max(8,P.segments>>1),start,Math.PI);
+      else { if(!geo.boundingBox) geo.computeBoundingBox(); const ctr=geo.boundingBox.getCenter(new V3()).applyMatrix4(lm); if((ctr.x>=0)!==(side>0)) m.visible=false; }
+    });
+    o.parent.add(c); halves.push(c);
+  }
+  return halves;
+}
+function sep9Prep(M){
+  if(M.sep9) return M.sep9;
+  const g=M.g, info={}; const ginv=new THREE.Matrix4();
+  for(const s of g.userData.stages) for(const h of s.home){ if(h.o.parent!==h.p) h.p.add(h.o); h.o.position.y=h.y; h.o.matrixAutoUpdate=true; }
+  g.updateMatrixWorld(true); ginv.copy(g.matrixWorld).invert();
+  for(const s of g.userData.stages){
+    const r=sep9Hash(s.id+g.userData.height);
+    info[s.id]={ parts:s.home.map((h,i)=>{
+      h.o.updateMatrix();
+      const Mp=sep9Chain(h.p,g,new THREE.Matrix4()), MpI=Mp.clone().invert(), M0=h.o.matrix.clone();
+      SEP9.box.setFromObject(h.o); const pts=[]; const b=SEP9.box;
+      let lo=new V3(Infinity,Infinity,Infinity), hi=new V3(-Infinity,-Infinity,-Infinity);
+      if(!b.isEmpty()) for(let k=0;k<8;k++){ const p=new V3(k&1?b.max.x:b.min.x,k&2?b.max.y:b.min.y,k&4?b.max.z:b.min.z).applyMatrix4(ginv); lo.min(p); hi.max(p); }
+      else { lo.set(0,0,0); hi.set(0,0,0); }
+      const c=lo.clone().add(hi).multiplyScalar(0.5), rr=sep9Hash(s.id+':'+i);
+      return { h, Mp, MpI, M0, lo, hi, c, ax:new V3(Math.cos(rr*6.283),0,Math.sin(rr*6.283)), spin:0.6+rr, halves:null };
+    }), r };
+  }
+  return M.sep9=info;
+}
+/* the move of one part, as a matrix in the rocket's own frame (metres, +y along the flight) */
+function sep9Move(kind,P,dt,out){
+  const A=SEP9.A, B=SEP9.B, q=SEP9.q, v=SEP9.v;
+  out.identity();
+  if(kind==='booster'){ // nose swings out about the lower joint, then the booster tumbles and falls behind
+    const u=v.set(P.c.x,0,P.c.z); if(u.lengthSq()<1e-9) u.set(1,0,0); u.normalize();
+    const axis=SEP9.w.set(0,1,0).cross(u).normalize();        // turning about this axis tips the top outwards
+    const th=Math.min(0.5*0.35*dt*dt,0.7)+Math.max(0,dt-2)*0.25*P.spin;
+    const piv=new V3(P.c.x,P.lo.y,P.c.z);
+    out.makeTranslation(piv.x+u.x*2.5*dt,piv.y-6*dt*dt,piv.z+u.z*2.5*dt);
+    out.multiply(A.makeRotationFromQuaternion(q.setFromAxisAngle(axis,-th)));
+    out.multiply(B.makeTranslation(-piv.x,-piv.y,-piv.z));
+  } else if(kind==='tower'){ // its own motor pulls it ahead and away, then it tumbles and drops behind
+    const th=Math.max(0,dt-1.5)*0.9*P.spin, piv=P.c;
+    out.makeTranslation(piv.x+P.ax.x*4*dt,piv.y+14*dt-5*dt*dt,piv.z+P.ax.z*4*dt);
+    out.multiply(A.makeRotationFromQuaternion(q.setFromAxisAngle(SEP9.w.set(-P.ax.z,0,P.ax.x),th)));
+    out.multiply(B.makeTranslation(-piv.x,-piv.y,-piv.z));
+  } else if(kind==='gentle'){ // springs push the craft off at walking pace; the stage drifts back with a slow turn
+    const back=0.4*dt+(dt>60?0.5*0.03*(dt-60)*(dt-60):0), th=dt*0.015*P.spin, piv=P.c;
+    out.makeTranslation(piv.x+P.ax.x*0.05*dt,piv.y-back,piv.z+P.ax.z*0.05*dt);
+    out.multiply(A.makeRotationFromQuaternion(q.setFromAxisAngle(SEP9.w.set(-P.ax.z,0,P.ax.x),th)));
+    out.multiply(B.makeTranslation(-piv.x,-piv.y,-piv.z));
+  } else { // a spent stage behind a still-firing rocket: falls back, drifts a little, slow tumble
+    const th=dt*0.05*P.spin, piv=P.c;
+    out.makeTranslation(piv.x+P.ax.x*0.6*dt,piv.y-6*dt*dt,piv.z+P.ax.z*0.6*dt);
+    out.multiply(A.makeRotationFromQuaternion(q.setFromAxisAngle(SEP9.w.set(-P.ax.z,0,P.ax.x),th)));
+    out.multiply(B.makeTranslation(-piv.x,-piv.y,-piv.z));
+  }
+  return out;
+}
+function sep9Half(P,side,dt,out,vac){ // a fairing half: hinges open at its base for about 1.5 s, lets go, flies out and tumbles
+  const A=SEP9.A, B=SEP9.B, R0=Math.max(Math.abs(P.lo.x),Math.abs(P.hi.x)), piv=SEP9.v.set(side*R0,P.lo.y,0);
+  const open=Math.min(0.5*0.6*dt*dt,0.7), th=open+Math.max(0,dt-1.5)*(vac?0.12:0.35)*P.spin, out1=Math.max(0,dt-1.5)*(vac?1.5:4);
+  out.makeTranslation(piv.x+side*out1,piv.y-(vac?0.3*dt:6*dt*dt),piv.z);
+  out.multiply(A.makeRotationZ(-side*th));
+  out.multiply(B.makeTranslation(-piv.x,-piv.y,-piv.z));
+  return out;
+}
+const SEP9_LIFE={booster:45,fairing:45,tower:40,stage:50,gentle:1800};
+function sep9Apply(L){
+  const M=flModels[L.id]; if(!M||!M.root.visible) return;
+  const R=L.R, tf=L.ftf, drops=flDrops(L,R), ret=L.fl.ret, info=sep9Prep(M), T=SEP9.M4;
+  for(const s of M.g.userData.stages){
+    const td=drops[s.id], I=info[s.id]; if(!I) continue;
+    const back=ret&&ret.stage===s.id&&tf>=ret.sep&&tf<=ret.land+30;
+    const kind=td==null?null:sep9Kind(L,R,s,td), vac=td!=null&&R.tIns!=null&&td>=R.tIns-0.5;
+    for(const P of I.parts){ const o=P.h.o;
+      const on=!back&&td!=null&&tf>=td, dt=on?tf-td:0;
+      if(kind==='fairing'){
+        if(!P.halves&&on) P.halves=sep9Halves(o);
+        if(P.halves) for(const c of P.halves){ const side=c.userData.sep9half;
+          if(on&&dt<(vac?SEP9_LIFE.gentle:SEP9_LIFE.fairing)){ c.matrix.multiplyMatrices(P.MpI,sep9Half(P,side,dt,T,vac).multiply(P.Mp).multiply(P.M0)); c.matrixWorldNeedsUpdate=true; c.visible=true; }
+          else c.visible=false; }
+        if(on){ o.visible=false; o.matrixAutoUpdate=true; }
+        continue;
+      }
+      if(!on){ o.matrixAutoUpdate=true; continue; }
+      o.matrixAutoUpdate=false;
+      o.matrix.multiplyMatrices(P.MpI,sep9Move(kind,P,dt,T).multiply(P.Mp).multiply(P.M0)); o.matrixWorldNeedsUpdate=true;
+      o.visible=dt<SEP9_LIFE[kind];
+    }
+  }
+}
+const sep9Fl=updateFlights;
+updateFlights=function(){ sep9Fl(); for(const L of flActive) sep9Apply(L); };
+SKY2.sep9={sep9Kind,sep9Apply,sep9Prep};
+
+/* ---------- Nothing shows through a planet (v9.3) ----------
+   Names and marks of things that a planet, the Sun or a moon's globe hides from the camera are hidden, the way a real view
+   would hide them. And when you are close to one world, names of far-off things that have nothing to do with it step aside,
+   so the view stays clean; the thing you picked or point at always keeps its name. */
+const OCC={ list:[], focus:null, camD:0, c:new V3(), d:new V3(), s:new V3(), on:true };
+function occBuild(){
+  const L=OCC.list; L.length=0; OCC.focus=null; OCC.camD=0;
+  if(state.mode!=='solar') return;
+  const C=fcam.position, tanH=Math.tan(fcam.fov*D2R/2);
+  const add=(obj,pos,r)=>{ if(!(r>0)) return; const d=C.distanceTo(pos); if(d<=r) return; // the camera is inside it: it hides nothing
+    if(r/(d*tanH)*H/2<3) return;                                                     // smaller than a few pixels: hides nothing worth hiding
+    L.push({obj,pos,r,d}); const rel=d/r; if(rel<25&&(!OCC.focus||rel<OCC.camD/OCC.focus.r)){ OCC.focus=L[L.length-1]; OCC.camD=d; } };
+  for(const b of bodies) if(b.pos&&b.disp&&(b.key==='sun'||b.mesh==null||b.mesh.visible!==false)) add(b,b.pos,b.disp);
+  if(typeof mBodies!=='undefined') for(const m of mBodies) if(m.mesh&&m.mesh.visible&&m.mr) add(m,m.pos,m.mr*0.98);
+}
+/* is the point P (or, with dir=true, the direction P) hidden from the camera by any globe? */
+function occHidden(P,dir){
+  const C=fcam.position, d=OCC.d;
+  if(dir) d.copy(P).normalize().multiplyScalar(1e9); else d.copy(P).sub(C);
+  const len2=d.lengthSq(); if(!(len2>0)) return false;
+  for(const g of OCC.list){
+    if(!dir&&P.distanceToSquared(g.pos)<=g.r*g.r*1.0004) continue;                     // the point is on or in this globe (its own name)
+    const t=OCC.s.copy(g.pos).sub(C).dot(d)/len2; if(t<=0||(!dir&&t>=1)) continue;    // the globe is behind the camera or beyond the point
+    OCC.c.copy(C).addScaledVector(d,t);
+    if(OCC.c.distanceToSquared(g.pos)<g.r*g.r*0.97) return true;
+  }
+  return false;
+}
+function occWorld(o){ return o&&(o.kind==='feat'?o.w:o.kind==='smoon'?o:o.kind==='body'?o:null); }
+function occRelated(o,G){
+  if(!G) return true; const g=G.obj;
+  if(o===g||o===selected||o===hover) return true;
+  const w=occWorld(o)||o.parent||o.body||null;
+  if(w===g) return true;
+  if(w&&((w.parent&&w.parent===g)||(g.parent&&g.parent===w)||(w.parent&&w.parent===g.parent))) return true;   // its moons, its planet, its sister moons
+  const em=g.key==='earth'||g.key==='moon', ow=w&&w.key;
+  if(em&&(ow==='earth'||ow==='moon'||o.kind==='launch'||o.kind==='iss'||o.kind==='sat')) return true;
+  return false;
+}
+function occPos(o){
+  if(o.kind==='body'||o.kind==='event'||o.kind==='region'||o.kind==='flare'||o.kind==='launch'||o.kind==='comet'||o.kind==='craft'||o.sp) return o.pos?[o.pos,false]:null;
+  if(o.pos&&o.pos.isVector3) return [o.pos,false];
+  if(o.v&&o.v.isVector3) return [o.v,true];
+  return null;
+}
+/* in the sky view, the Moon's disc (and the Sun's when it is drawn) covers what lies behind it */
+const OCCS={ list:[] };
+function occSkyBuild(){ const L=OCCS.list; L.length=0;
+  const m=bodyByKey.moon; if(state.planets!==false&&m.u&&SKY2.moonDisc&&SKY2.moonDisc.visible) L.push({obj:m,u:m.u.clone().normalize(),cos:Math.cos(Math.atan(SKY2.moonDisc.scale.x/(R_BODY-4))*0.97)});
+  if(typeof sunDisc!=='undefined'&&sunDisc.visible){ const s=bodyByKey.sun; L.push({obj:s,u:s.u.clone().normalize(),cos:Math.cos(Math.atan(sunDisc.scale.x/(R_BODY-6))*0.97)}); } }
+const OCC_NEAR={iss:1,here:1,card:1,ptrK:1,sat:1};
+function occSkyHidden(o){ if(!OCCS.list.length||OCC_NEAR[o.kind]||!o.v||!o.v.isVector3) return false;
+  const v=OCC.d.copy(o.v).normalize();
+  for(const g of OCCS.list){ if(g.obj===o) continue; if(o.kind==='event'&&o.parent===g.obj) continue; if(v.dot(g.u)>g.cos) return true; }
+  return false; }
+const occPlace=placeLabels;
+placeLabels=function(list,cam,enabled,hl){
+  if(!OCC.on) return occPlace(list,cam,enabled,hl);
+  if(cam===camera){ occSkyBuild(); if(!OCCS.list.length) return occPlace(list,cam,enabled,hl); return occPlace(list,cam,o=>enabled(o)&&!occSkyHidden(o),hl); }
+  if(cam!==fcam) return occPlace(list,cam,enabled,hl);
+  occBuild();
+  const G=OCC.focus, far=OCC.camD*1.5;
+  return occPlace(list,cam,o=>{
+    if(!enabled(o)) return false;
+    const pp=occPos(o); if(!pp) return true;
+    if(occHidden(pp[0],pp[1])) return false;
+    if(G&&!occRelated(o,G)){ if(pp[1]) return false; if(fcam.position.distanceTo(pp[0])>far) return false; }
+    return true;
+  },hl);
+};
+/* launch flashes and pad glows are drawn on top of everything, so hide the ones a globe covers */
+const occLaunches=updateLaunches;
+updateLaunches=function(){ occLaunches(); if(state.mode!=='solar'||!OCC.list.length) return;
+  for(const sp of lFlash) if(sp.visible&&occHidden(sp.position,false)) sp.visible=false; };
+SKY2.occ={OCCS,occSkyHidden,OCC,occBuild,occHidden,slabels};
+
+/* ---------- Menus step aside when you are just looking (v9.3) ----------
+   After a set time with no mouse, touch, wheel or key, the menus, buttons and panels fade out, leaving the view and its names.
+   Any touch, click, key, wheel or mouse move brings them straight back. They stay while you type in a box, while a tour
+   caption is up, or while a button is held. Settings > Navigate sets the time (15 s to start; 0 keeps them always). */
+const IDLE_KEY='ue-idle';
+const IDLE={ secs:15, last:performance.now(), on:false, down:false };
+try{ const v=localStorage.getItem(IDLE_KEY); if(v!=null&&v!==''&&isFinite(+v)) IDLE.secs=Math.max(0,Math.min(300,+v)); }catch(e){}
+{ const st=document.createElement('style'); st.textContent=`
+body .glass,#gbar,#cLch{transition:opacity .45s ease}
+body.ui-idle .glass:not(#err):not(#toast),body.ui-idle #gbar,body.ui-idle #cLch{opacity:0!important;pointer-events:none!important}
+#idleRow{display:flex;align-items:center;gap:8px} #idleRow input{flex:1} #idleVal{min-width:54px;text-align:right;font-variant-numeric:tabular-nums}`;
+  document.head.appendChild(st); }
+function idleWake(){ IDLE.last=performance.now(); if(IDLE.on){ IDLE.on=false; document.body.classList.remove('ui-idle'); } }
+function idleBlocked(){
+  const a=document.activeElement, tag=a&&a.tagName;
+  if(tag==='TEXTAREA'||tag==='SELECT'||(tag==='INPUT'&&a.type!=='range'&&a.type!=='checkbox'&&a.type!=='button')) return true;
+  if(IDLE.down) return true;
+  if(typeof gbarMode!=='undefined'&&gbarMode==='tour'&&typeof TOUR!=='undefined'&&TOUR.on) return true;
+  const fl=document.getElementById('findList'); if(fl&&!fl.hidden&&fl.classList.contains('on')) return true;
+  return false;
+}
+function idleTick(){
+  if(!IDLE.secs||IDLE.on) return;
+  if(idleBlocked()){ IDLE.last=performance.now(); return; }
+  if(performance.now()-IDLE.last>IDLE.secs*1000){ IDLE.on=true; document.body.classList.add('ui-idle'); }
+}
+for(const ev of ['pointermove','mousemove','wheel','keydown','touchstart','touchmove','focusin'])
+  window.addEventListener(ev,idleWake,{capture:true,passive:true});
+window.addEventListener('pointerdown',()=>{ IDLE.down=true; idleWake(); },{capture:true,passive:true});
+window.addEventListener('mousedown',()=>{ IDLE.down=true; idleWake(); },{capture:true,passive:true});
+for(const ev of ['pointerup','pointercancel','mouseup','touchend','blur']) window.addEventListener(ev,()=>{ IDLE.down=false; IDLE.last=performance.now(); },{capture:true,passive:true});
+setInterval(idleTick,500);
+/* ---- the setting, in Settings > Navigate under the spotlight one ---- */
+{ const ref=document.getElementById('fzNote')||(document.getElementById('dimRow')||{}).nextElementSibling;
+  if(ref){ const fmt=s=>s?s+' s':'Never';
+    ref.insertAdjacentHTML('afterend',`<div class="cap lab">Hide menus when idle</div>
+<div id="idleRow"><input type="range" id="idleIn" min="0" max="120" step="5" value="${IDLE.secs}" aria-label="Seconds with no use before the menus fade out"><span id="idleVal">${fmt(IDLE.secs)}</span></div>
+<div id="idleNote" class="note">After this long with no touch, click, key or mouse move, the menus and buttons fade out so only the view is left. Any touch or move brings them back. 0 keeps them on screen.</div>`);
+    const inp=document.getElementById('idleIn'), val=document.getElementById('idleVal');
+    inp.addEventListener('input',()=>{ IDLE.secs=+inp.value; val.textContent=fmt(IDLE.secs); idleWake(); try{ localStorage.setItem(IDLE_KEY,String(IDLE.secs)); }catch(e){} }); } }
+SKY2.idle={IDLE,idleTick,idleWake,idleBlocked};
+
+/* ---------- What rides inside the nose, and how it unfolds (v9.3) ----------
+   Some launch models had nothing under the nose fairing, so once it dropped there was nothing to see. This adds the payloads:
+   the Centaur upper stage, Star 48B kick motor and New Horizons on Atlas V; the Tianhe core module on Long March 5B; Sputnik 1
+   and its four antennas under the R-7's nose cone; and the James Webb Space Telescope folded on top of Ariane 5. Webb then
+   unfolds on the dates Wikipedia gives for each step (James Webb Space Telescope; Timeline of the James Webb Space Telescope).
+   Where a source gives a day but no hour, the step is shown at midday UTC and the card says the hour is approximate. Shapes and
+   colours of these payloads are approximate, from photos. */
+const PAY9={ mats:{} };
+function pay9Mat(k,o){ return PAY9.mats[k]||(PAY9.mats[k]=new THREE.MeshStandardMaterial(Object.assign({roughness:0.5,metalness:0.2},o))); }
+function pay9Cyl(g,r0,r1,len,y,mat,seg){ const m=new THREE.Mesh(new THREE.CylinderGeometry(r1,r0,len,seg||32),mat); m.position.y=y+len/2; g.add(m); return m; }
+function pay9Lathe(g,pts,y,mat,seg){ const m=new THREE.Mesh(new THREE.LatheGeometry(pts.map(([r,h])=>new THREE.Vector2(Math.max(1e-4,r),h)),seg||32),mat); m.position.y=y; g.add(m); return m; }
+function pay9Stage(g,id){ return (g.userData.stages||[]).find(s=>s.id===id); }
+/* Webb, folded for launch: parts of the same model used at L2, with handles for each step of the unfolding */
+function pay9Webb(){
+  const w=MODELS.build('webb'); const ch=w.children.slice(), opt=ch[11];
+  const P={ w, layers:ch.slice(0,5), beamZ:ch[5], beamX:ch[6], bus:ch[7], sa:ch[8], dish:ch[9], tower:ch[10], opt };
+  P.sa0={x:P.sa.position.x,y:P.sa.position.y}; P.dish0=P.dish.position.clone(); P.opt0=P.opt.position.y; P.tower0={y:P.tower.position.y,s:P.tower.scale.y};
+  // the secondary mirror and its three struts fold down in front of the primary: put them on one hinge at the mirror's edge
+  const seg=opt.children.slice(1,19), sm=opt.children[19], struts=opt.children.slice(20,23);
+  const arm=new THREE.Group(); arm.position.set(-0.2,-2.7,0); opt.add(arm); for(const o of [sm,...struts]) arm.attach(o); P.arm=arm;
+  // the two side columns of three mirror segments each fold back behind the mirror
+  P.wings=[];
+  for(const side of [1,-1]){ const hinge=new THREE.Group(); hinge.position.set(-0.3,0,-side*2.31); opt.add(hinge);
+    for(const s of seg) if(side*(-s.position.z)>2.3) hinge.attach(s); hinge.userData.side=side; P.wings.push(hinge); }
+  w.userData.webb=P; return w;
+}
+const WEBB_STEPS=[ // [what, UTC start, length in minutes, part, hour approximate]
+  ['Separates from the upper stage (27 min 7 s after launch)',null,0,'sep',0],
+  ['Solar array unfolds (began 31 min after launch)',null,2.5,'sa',0],
+  ['High-gain antenna swings out (day two)','2021-12-26T12:00Z',60,'hga',1],
+  ['Sunshield pallets lowered fore and aft (sunshield work began 28 Dec)','2021-12-28T12:00Z',720,'pal',1],
+  ['Tower extends, lifting the mirror away from the hot side','2021-12-29T12:00Z',240,'tower',1],
+  ['Aft momentum flap opens','2021-12-30T12:00Z',60,'flap',1],
+  ['Left mid-boom extends (3 h 19 min)','2021-12-31T12:00Z',199,'boomL',1],
+  ['Right mid-boom extends (3 h 42 min)','2021-12-31T18:00Z',222,'boomR',1],
+  ['All five sunshield layers pulled tight (3–4 Jan)','2022-01-03T00:00Z',2880,'tens',1],
+  ['Secondary mirror unfolds and latches (5 Jan)','2022-01-05T12:00Z',180,'sm',1],
+  ['Port primary mirror wing unfolds (7 Jan)','2022-01-07T12:00Z',240,'wingP',1],
+  ['Starboard wing unfolds: structure fully deployed (8 Jan)','2022-01-08T12:00Z',240,'wingS',1],
+  ['Final course correction: in orbit round Sun–Earth L2 (24 Jan, 19:00 UTC)','2022-01-24T19:00Z',0,'l2',0]];
+function webbState(L,ms){
+  const st={}; const sm=s=>s*s*(3-2*s);
+  for(const [txt,at,mins,key] of WEBB_STEPS){
+    const t0=at?Date.parse(at):key==='sa'?L.t+1860e3:key==='sep'?L.t+1627e3:0;
+    st[key]=mins>0?sm(Math.max(0,Math.min(1,(ms-t0)/(mins*60e3)))):(ms>=t0?1:0);
+  }
+  return st;
+}
+function webbPose(P,st){
+  const k=x=>x;
+  // solar array: folded flat against the bus until it unfolds
+  P.sa.scale.x=0.18+0.82*st.sa; P.sa.position.x=P.sa0.x*st.sa+(-0.9)*(1-st.sa)-(1-st.sa)*0.2;
+  P.dish.position.lerpVectors(new V3(0.8,-1.9,0.5),P.dish0,st.hga);
+  // sunshield: pallets fold the long way, mid-booms open the width, tensioning spreads the five layers apart
+  const kx=0.12+0.88*st.pal, kz=0.16+0.84*(st.boomL+st.boomR)/2, gap=0.04+0.26*st.tens;
+  P.layers.forEach((o,i)=>{ const k0=1-i*0.035; o.scale.set(k0*kx,k0*kz,1); o.position.y=i*gap; o.visible=true; });
+  P.beamX.scale.x=kx; P.beamZ.scale.z=kz;
+  // tower: the optics ride 1.2 m higher once it extends
+  P.opt.position.y=P.opt0-1.2*(1-st.tower); P.tower.scale.y=P.tower0.s*(0.6+0.4*st.tower); P.tower.position.y=P.tower0.y-0.6*(1-st.tower);
+  P.arm.rotation.z=-1.45*(1-st.sm);
+  P.wings[0].rotation.y=-Math.PI/2*(1-st.wingP)*P.wings[0].userData.side; P.wings[1].rotation.y=-Math.PI/2*(1-st.wingS)*P.wings[1].userData.side;
+}
+/* New Horizons on its Star 48B kick motor, on the Centaur, all inside the Atlas V fairing */
+function pay9Atlas(g){
+  const cen=pay9Stage(g,'s2'), s3=pay9Stage(g,'s3'); if(!cen||!s3) return;
+  const cg=cen.obj[0], mg=pay9Mat('cent',{color:0xc9ced3,metalness:0.55,roughness:0.35});
+  pay9Cyl(cg,1.525,1.525,12.68,33.06,mg); pay9Lathe(cg,[[0.62,0],[0.32,0.9],[0.18,1.05]],31.95,pay9Mat('bell',{color:0x2b2b2e,metalness:0.6,roughness:0.4,side:THREE.DoubleSide}));
+  pay9Lathe(cg,[[1.525,0],[1.0,0.5],[0.7,0.6]],45.74,mg);
+  const sg=s3.obj[0], dk=pay9Mat('s48',{color:0x3c3d40,roughness:0.6});
+  pay9Lathe(sg,[[0.2,0],[0.45,0.35],[0.62,0.8],[0.62,1.55],[0.4,2.0],[0.01,2.03]],46.1,dk); pay9Lathe(sg,[[0.38,0],[0.16,0.45],[0.1,0.5]],45.65,pay9Mat('bell',{}));
+  const nh=new THREE.Group(); g.add(nh); nh.position.y=48.15;
+  const gold=pay9Mat('foil',{color:0xc9a440,metalness:0.8,roughness:0.35});
+  const body=new THREE.Mesh(new THREE.CylinderGeometry(1.25,1.25,0.7,3),gold); body.position.y=0.35; nh.add(body);
+  const dish=new THREE.Mesh(new THREE.SphereGeometry(1.4,32,12,0,Math.PI*2,0,0.82),pay9Mat('white',{color:0xf2f2f0,roughness:0.6,side:THREE.DoubleSide})); dish.rotation.x=Math.PI; dish.position.y=0.7+1.4*Math.cos(0.82)+0.02; nh.add(dish);
+  const rtg=new THREE.Mesh(new THREE.CylinderGeometry(0.21,0.21,1.1,16),pay9Mat('rtg',{color:0x2e2f31,roughness:0.7})); rtg.rotation.z=Math.PI/2; rtg.position.set(1.75,0.35,0); nh.add(rtg);
+  const boom=new THREE.Mesh(new THREE.CylinderGeometry(0.04,0.04,0.7,6),pay9Mat('grey',{color:0x8a8d91})); boom.rotation.z=Math.PI/2; boom.position.set(1.05,0.35,0); nh.add(boom);
+  g.userData.pay9={kind:'nh',obj:nh,size:3,y:48.6};
+}
+/* Tianhe core module, with its two flexible solar arrays rolled up until after separation */
+function pay9Tianhe(g){
+  const t=new THREE.Group(); g.add(t); t.position.y=34.0;
+  const wm=pay9Mat('tw',{color:0xe9eae6,roughness:0.55}), fm=pay9Mat('tfoil',{color:0xd8d2c0,roughness:0.6,metalness:0.2});
+  pay9Lathe(t,[[1.9,0],[2.1,0.3],[2.1,6.4],[1.4,7.2],[1.4,12.0],[1.3,12.4]],0,wm,40);
+  const node=new THREE.Mesh(new THREE.SphereGeometry(1.4,32,20),fm); node.position.y=13.6; t.add(node);
+  for(const a of [0,Math.PI/2,Math.PI,Math.PI*1.5]){ const p=pay9Cyl(t,0.5,0.5,0.4,0,fm,16); p.rotation.z=Math.PI/2; p.rotation.y=a; p.position.set(Math.cos(a)*1.5,13.6,-Math.sin(a)*1.5); }
+  pay9Cyl(t,0.5,0.45,1.6,14.9,fm,16);
+  const arr=[]; const am=pay9Mat('tarr',{color:0x22325a,metalness:0.35,roughness:0.45,side:THREE.DoubleSide});
+  for(const s of [1,-1]){ const hinge=new THREE.Group(); hinge.position.set(0,9.5,s*1.45); t.add(hinge);
+    const pnl=new THREE.Mesh(new THREE.PlaneGeometry(4.2,11),am); pnl.rotation.x=Math.PI/2; pnl.position.z=s*5.5; hinge.add(pnl); hinge.userData.s=s; arr.push(hinge); }
+  g.userData.pay9={kind:'tianhe',obj:t,arr,size:16.6,y:42};
+}
+/* Sputnik 1 under the R-7's nose cone: a 58 cm ball with four whip antennas, 2.4 m and 2.9 m (Wikipedia, "Sputnik 1") */
+function pay9Sputnik(g){
+  const nose=pay9Stage(g,'pay'); if(!nose) return; nose.id='nose'; nose.label='Nose cone';
+  const top=nose.obj[0].children[0]?nose.obj[0].children[0].position.y:28;
+  const s=new THREE.Group(); g.add(s); s.position.y=top+0.75;
+  const ball=new THREE.Mesh(new THREE.SphereGeometry(0.29,32,20),pay9Mat('polish',{color:0xe8eaee,metalness:0.5,roughness:0.28,emissive:0x2a2c30})); s.add(ball);
+  const ants=[]; [[2.4,0],[2.4,Math.PI/2],[2.9,Math.PI],[2.9,Math.PI*1.5]].forEach(([len,a])=>{ const h=new THREE.Group(); h.rotation.y=a; s.add(h);
+    const p=new THREE.Group(); p.position.set(0.22,0,0); h.add(p);
+    const rod=new THREE.Mesh(new THREE.CylinderGeometry(0.012,0.012,len,6),pay9Mat('ant',{color:0xb8bcc2,metalness:0.8,roughness:0.3})); rod.position.y=-len/2; p.add(rod); ants.push(p); });
+  g.userData.stages.push({id:'pay',label:'Sputnik 1',obj:[s]});
+  g.userData.pay9={kind:'sputnik',obj:s,ants,size:3.2,y:top+0.75};
+}
+function pay9Add(g,key,o){
+  if(g.userData.pay9!==undefined) return;
+  g.userData.pay9=null;
+  try{
+    if(key==='ariane5'){ const w=pay9Webb(); w.position.y=38.5; g.add(w); g.userData.pay9={kind:'webb',obj:w,size:21,y:40.5}; webbPose(w.userData.webb,{sa:0,hga:0,pal:0,tower:0,boomL:0,boomR:0,tens:0,sm:0,wingP:0,wingS:0}); }
+    else if(key==='atlas551') pay9Atlas(g);
+    else if(key==='cz5b') pay9Tianhe(g);
+    else if(key==='r7'&&o&&o.variant==='sputnik') pay9Sputnik(g);
+  }catch(e){ console.warn('payload',key,e&&e.message); }
+}
+{ const _b=ROCKETS.build; ROCKETS.build=function(key,o){ const g=_b(key,o); pay9Add(g,key,o||{}); return g; }; }
+/* new drop times for the parts added here */
+{ const _fd=flDrops; flDrops=function(L,R){ const had=!!R.drops, d=_fd(L,R); if(!had&&L.fl.rk==='r7'&&L.fl.v==='sputnik'&&d.nose==null){ d.nose=d.core!=null?d.core:315.3; } return d; }; }
+/* when the payload is on its own, it moves, unfolds and turns; and it is drawn larger, since the stack it rode is gone */
+function pay9Update(L){
+  const M=flModels[L.id]; if(!M||!M.root.visible) return;
+  let P=M.g.userData.pay9;
+  if(!P){ const I=M.sep9&&M.sep9.pay; if(!I||!I.parts.length){ M.g.position.y=0; return; }
+    const lo=Math.min(...I.parts.map(q=>q.lo.y)), hi=Math.max(...I.parts.map(q=>q.hi.y)); P=M.g.userData.pay9={kind:'generic',size:Math.max(2,hi-lo),y:(lo+hi)/2}; }
+  const R=L.R, tf=L.ftf, ms=clk.ms, drops=flDrops(L,R);
+  let tSep=null; for(const s of M.g.userData.stages){ const td=drops[s.id]; if(td!=null&&R.tIns!=null&&td>=R.tIns-0.5&&s.id!=='nose') tSep=tSep==null?td:Math.max(tSep,td); }
+  if(P.kind==='sputnik') tSep=drops.core!=null?drops.core:315.3;
+  const free=tSep!=null&&tf>=tSep, k=free?Math.min(1,(tf-tSep)/20):0;
+  const e=k*k*(3-2*k);
+  M.g.position.y=-P.y*e;                                                  // the camera's point moves from the pad end of the stack to the payload
+  if(free){ const grow=1+(Math.max(1,Math.min(12,M.g.userData.height/P.size))-1)*e; M.root.scale.multiplyScalar(grow); }
+  if(P.kind==='webb'){ const W=P.obj.userData.webb, st=webbState(L,ms); webbPose(W,st);
+    // once free, Webb turns its sunshield toward the Sun over about ten minutes
+    const sun=bodyByKey.sun; const toSun=SEP9.v.copy(sun.pos).sub(M.root.position).normalize().applyQuaternion(SEP9.q.copy(M.root.quaternion).invert());
+    const qt=new THREE.Quaternion().setFromUnitVectors(SEP9.w.set(0,-1,0),toSun), a=free?Math.min(1,(tf-tSep)/600):0;
+    P.obj.quaternion.identity().slerp(qt,a*a*(3-2*a)); }
+  else if(P.kind==='tianhe'){ const a=free?Math.min(1,Math.max(0,(tf-tSep-60)/600)):0, e=a*a*(3-2*a);
+    for(const h of P.arr){ h.scale.set(1,1,0.04+0.96*e); h.rotation.x=0; } }
+  else if(P.kind==='sputnik'){ const a=free?Math.min(1,(tf-tSep)/1.5):0;
+    for(const p of P.ants) p.rotation.z=-(0.05+0.55*a*a); }
+}
+{ const _uf=updateFlights; updateFlights=function(){ _uf(); for(const L of flActive) pay9Update(L); }; }
+/* the launch card lists Webb's unfolding, step by step, with a button for each */
+function webbSection(L){
+  const st=webbState(L,clk.ms);
+  const li=WEBB_STEPS.map(([txt,at,mins,key,approx])=>{ const t0=at?Date.parse(at):key==='sa'?L.t+1860e3:L.t+1627e3; const done=st[key]>=1;
+    return `<li class="${done?'done':''}"><button class="lk" data-wstep="${t0}">${fmtDay(t0)}</button> ${esc(txt)}${approx?' <span class="note">(hour approximate)</span>':''}</li>`; }).join('');
+  return `<h3>Webb unfolds</h3><ol class="wsteps">${li}</ol><div class="credit">Dates: Wikipedia, “James Webb Space Telescope” and “Timeline of the James Webb Space Telescope”. Where only the day is given, the step is shown at midday UTC. Each press sets the clock just before that step; speed the clock up to watch it.</div>`;
+}
+{ const _th=tipHTML; tipHTML=function(o){ let h=_th(o); if(o&&o.kind==='launch'&&o.fl&&o.fl.rk==='ariane5') h+=webbSection(o); return h; }; }
+{ const st=document.createElement('style'); st.textContent=`.wsteps{margin:4px 0 6px;padding-left:18px;font-size:12.5px;line-height:1.45} .wsteps li.done{color:#9fb4cc} .wsteps .lk{background:none;border:0;padding:0;color:#8fd3ff;cursor:pointer;font:inherit;text-decoration:underline}`; document.head.appendChild(st);
+  document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-wstep]'); if(!b) return; e.preventDefault(); const t=+b.dataset.wstep; clk.ms=t-60e3; clk.play=true; }); }
+SKY2.pay9={pay9Add,webbState,WEBB_STEPS,pay9Update};
+
+/* ---------- Watch each separation up close ----------
+   The launch card lists every moment a part comes off (from the same staging times the flight uses), each with a button
+   that sets the clock 12 seconds before it, runs in real time and brings the camera in beside the rocket. */
+const SEPW={why:{booster:'boosters fall away',fairing:'the nose fairing opens',tower:'the escape tower pulls away',stage:'a spent stage drops',gentle:'the spacecraft separates'}};
+function sepList(L){
+  const R=flightOf(L), M=R&&flModel(L); if(!R||!M) return [];
+  const d=flDrops(L,R), by=new Map();
+  for(const s of M.g.userData.stages||[]){ const td=d[s.id]; if(td==null||!(td>0)||td>(R.tEnd||1e9)) continue;
+    const k=Math.round(td*10)/10; if(!by.has(k)) by.set(k,{td,names:[],kinds:new Set()});
+    const e=by.get(k); if(s.label&&!e.names.includes(s.label)) e.names.push(s.label); e.kinds.add(sep9Kind(L,R,s,td)); }
+  return [...by.values()].sort((a,b)=>a.td-b.td);
+}
+function sepSection(L){
+  const list=sepList(L); if(!list.length) return '';
+  const tf=(clk.ms-L.t)/1000;
+  const li=list.map(e=>{ const kind=['gentle','fairing','tower','booster','stage'].find(k=>e.kinds.has(k)), what=e.names.length?e.names.join(', '):SEPW.why[kind];
+    return `<li class="${tf>=e.td?'done':''}"><button class="lk" data-sepw="${e.td}">Watch</button> <b>T+${fmtT(e.td)}</b> ${esc(what)} <span class="note">(${SEPW.why[kind]})</span></li>`; }).join('');
+  return `<h3>Watch up close</h3><ol class="sepw">${li}</ol><p class="note">Each button sets the clock 12 seconds before that moment, runs in real time and brings the camera beside the rocket. How each part moves away is drawn, not filmed: boosters swing out from their lower joints, fairing halves hinge open, then drift.</p>`;
+}
+function sepWatch(L,td){
+  const R=flightOf(L); if(!R) return; setMode('solar');
+  const idx=RATES.indexOf(1); if(idx>=0) clk.idx=idx; clk.play=false;
+  const e=sepList(L).find(x=>Math.abs(x.td-td)<0.05), what=e&&e.names.length?e.names.join(', '):'the separation';
+  setClock(L.t+(td-12)*1000,'Clock set to 12 seconds before '+what+' comes off, running in real time.');
+  updateEphemeris(clk.ms); updateLaunches(); updateFlights();
+  const M=flModels[L.id]; flyTo(L);
+  if(fly.anim){ const h=M?M.root.scale.x*M.g.userData.height:minDist(L)*4; fly.anim.d1=Math.max(h*1.4,minDist(L)*1.05);
+    if(M){ const ax=SEP9.w.set(0,1,0).applyQuaternion(M.root.quaternion).normalize(), dir=fly.anim.dir.clone(); dir.addScaledVector(ax,-dir.dot(ax));
+      if(dir.lengthSq()<1e-6) dir.set(1,0,0).addScaledVector(ax,-ax.x); dir.normalize().addScaledVector(ax,0.25).normalize(); fly.anim.dir.copy(dir); } }
+  selected=L; showTip(L);
+  const tok=focusLaunch.tok=(focusLaunch.tok||0)+1; setTimeout(()=>{ if(focusLaunch.tok===tok&&selected===L) clk.play=true; },(fly.anim?fly.anim.dur:0)+300);
+}
+{ const _th=tipHTML; tipHTML=function(o){ let h=_th(o); if(o&&o.kind==='launch'&&o.fl&&o.R) h+=sepSection(o); return h; }; }
+{ const st=document.createElement('style'); st.textContent=`.sepw{margin:4px 0 6px;padding-left:18px;font-size:12.5px;line-height:1.5} .sepw li.done{color:#9fb4cc} .sepw .lk{background:none;border:0;padding:0;color:#8fd3ff;cursor:pointer;font:inherit;text-decoration:underline}`; document.head.appendChild(st);
+  document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-sepw]'); if(!b) return; e.preventDefault(); e.stopPropagation(); if(selected&&selected.kind==='launch') sepWatch(selected,+b.dataset.sepw); },true); }
+SKY2.sepw={sepList,sepWatch};
 
 requestAnimationFrame(frame);
 window.__explorer={solar,renderer,clk,spots,spotBy,setGallery:o=>setGallery(o),renderGallery:()=>renderGallery(),setTab:t=>setTab(t),state,stars,cons,dsos,bodies,comets,crafts,eventsAll,focus,camera,fcam,fly,clk,setMode,updateEphemeris,planetEcl,Tof,cometEcl,craftEcl,flyTo,regionList,rg,kuiper,oortPts,dolly,launches,launchById,updateLaunches,gcatCount,lFlash,lPath,lHeads,gFlash,satSet,satGet,updateSats,pickSat,satDisp,getSatPts:()=>satPts,satScene,satLine,satActive:()=>satActive,mdl,JWST,updateModels,MODELS,flares,flareById,updateFlares,getSel:()=>selected,getSizes:()=>osz,getLayout:()=>layout,dashLines,pick,bodyMarks,starPts,sky2:()=>SKY2};   // handy for debugging in the console

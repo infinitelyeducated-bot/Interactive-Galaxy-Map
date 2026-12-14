@@ -22763,8 +22763,33 @@ function showTip(o){
   if(o.kind==='body') globeShow(o); else globeEl.hidden=true;
   const now=performance.now();
   if(o===tipObj&&o.kind==='launch'&&o.fl&&o.R&&now-tipAt>250){ tipAt=now; flightLive(o); }
-  else if(o!==tipObj||((o.kind==='body'||o.kind==='comet'||o.kind==='craft')&&now-tipAt>400)){ tipBody.innerHTML=tipHTML(o)+'<button class="act shr" data-share>Share this view</button>'; tipObj=o; tipAt=now; if(o.kind==='gal'||o.kind==='gxy') paintInto(tipBody.querySelector('.shotC'),o,640,400); }
+  else if(o!==tipObj||((o.kind==='body'||o.kind==='comet'||o.kind==='craft')&&now-tipAt>400)){ tipSet(tipHTML(o)+'<button class="act shr" data-share>Share this view</button>',o!==tipObj); tipObj=o; tipAt=now; if(o.kind==='gal'||o.kind==='gxy') paintInto(tipBody.querySelector('.shotC'),o,640,400); }
   tip.classList.add('on'); document.body.classList.add('tipon');
+}
+/* The popup of a moving object is refreshed a few times a second. Only what changed is rewritten, and nothing while a finger
+   or button is down on it, so a tap that takes longer than a refresh still lands on the same button (phones and tablets). */
+const tipPress={on:false,t:0};
+tipBody.addEventListener('pointerdown',()=>{ tipPress.on=true; },true);
+for(const ev of ['pointerup','pointercancel']) addEventListener(ev,()=>{ if(tipPress.on){ tipPress.on=false; tipPress.t=performance.now(); } },true);
+let tipLast='';
+function tipMorph(a,b){
+  const an=[...a.childNodes], bn=[...b.childNodes];
+  for(let i=0;i<bn.length;i++){ const x=an[i], y=bn[i];
+    if(!x){ a.appendChild(y); continue; }
+    if(x.nodeType!==y.nodeType||x.nodeName!==y.nodeName){ a.replaceChild(y,x); continue; }
+    if(x.nodeType!==1){ if(x.nodeValue!==y.nodeValue) x.nodeValue=y.nodeValue; continue; }
+    if(x.nodeName==='CANVAS') continue;
+    const keepOpen=x.nodeName==='DETAILS';
+    for(const at of [...x.attributes]) if(!y.hasAttribute(at.name)&&!(keepOpen&&at.name==='open')) x.removeAttribute(at.name);
+    for(const at of [...y.attributes]) if(x.getAttribute(at.name)!==at.value&&!(keepOpen&&at.name==='open')) x.setAttribute(at.name,at.value);
+    tipMorph(x,y); }
+  for(let i=an.length-1;i>=bn.length;i--) a.removeChild(an[i]);
+}
+function tipSet(html,fresh){
+  if(fresh){ tipBody.innerHTML=html; tipLast=html; return; }
+  if(html===tipLast) return;
+  if(tipPress.on||performance.now()-tipPress.t<500) return;      // a press is under way: refresh on the next tick
+  const t=document.createElement('template'); t.innerHTML=html; tipMorph(tipBody,t.content); tipLast=html;
 }
 function hideTip(){ tip.classList.remove('on'); document.body.classList.remove('tipon'); tipObj=null; }
 let tipXY=null; const placeTipLast=()=>{ if(tipXY) placeTip(tipXY[0],tipXY[1]); };
@@ -22861,7 +22886,8 @@ cv.addEventListener('pointermove',e=>{
   if(!ptrs.has(e.pointerId)) return;
   ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
   if(pinch&&ptrs.size>=2){ const [a,b]=[...ptrs.values()]; const d=Math.max(1,Math.hypot(a.x-b.x,a.y-b.y));
-    if(state.mode==='sky') state.tFov=clampFov(pinch.f*pinch.d/d); else dolly(pinch.last/d); pinch.last=d; return; }
+    const rv=pinch9Rev();   // false: spread apart zooms in (the usual way); Settings can reverse it
+    if(state.mode==='sky') state.tFov=clampFov(rv?pinch.f*d/pinch.d:pinch.f*pinch.d/d); else dolly(rv?d/pinch.last:pinch.last/d); pinch.last=d; return; }
   if(drag){
     const now=performance.now(), dx=e.clientX-drag.x, dy=e.clientY-drag.y, dt=Math.max(1,now-drag.t)/1000;
     look(dx,dy,1);
@@ -22904,7 +22930,11 @@ function dblRight(x,y){
   if(state.mode==='sky'||!fly.follow){ look(W/2-x,H/2-y,1); return true; }
   return false;
 }
+// a long press with a finger opens the phone's own menu event: it is not a right-click, so it never closes the popup
+const lastPtr={type:'mouse',t:0};
+addEventListener('pointerdown',e=>{ lastPtr.type=e.pointerType||'mouse'; lastPtr.t=performance.now(); },true);
 document.addEventListener('contextmenu',e=>{
+  if(lastPtr.type!=='mouse'&&performance.now()-lastPtr.t<3000){ if(!(e.target&&e.target.closest&&e.target.closest('input,textarea,a,[contenteditable]'))) e.preventDefault(); return; }
   const now=performance.now(), tx=e.target&&e.target.closest&&e.target.closest('input,textarea,select,a,[contenteditable]');
   const dbl=rc0&&now-rc0.t<450&&Math.hypot(e.clientX-rc0.x,e.clientY-rc0.y)<14;
   rc0=dbl?null:{t:now,x:e.clientX,y:e.clientY};
@@ -25707,7 +25737,9 @@ function featSections(o){ const w=o.kind==='skymoon'?o.m:o; if(!w) return '';
 tipBody.addEventListener('toggle',e=>{ const d=e.target; if(d&&d.dataset&&d.dataset.fxk) fxOpen[d.dataset.fxk]=d.open; },true);
 // the popup is rebuilt a few times a second, so act on press rather than click
 function featPress(b){ if(b.dataset.fx){ const f=featById[b.dataset.fx]; if(f) focus(f); } else { const w=FEAT_WORLD[b.dataset.fxw]; if(w) focus(w); } }
-tipBody.addEventListener('pointerdown',e=>{ if(e.button) return; const b=e.target.closest('[data-fx],[data-fxw]'); if(!b) return; e.preventDefault(); featPress(b); });
+tipBody.addEventListener('pointerdown',e=>{ if(e.button||e.pointerType!=='mouse') return; const b=e.target.closest('[data-fx],[data-fxw]'); if(!b) return; e.preventDefault(); featPress(b); });
+// a finger may be starting to scroll the popup, so a touch acts on the tap itself, not on the first contact
+tipBody.addEventListener('click',e=>{ if(lastPtr.type==='mouse') return; const b=e.target.closest('[data-fx],[data-fxw]'); if(!b) return; e.preventDefault(); featPress(b); });
 tipBody.addEventListener('keydown',e=>{ if(e.key!=='Enter'&&e.key!==' ') return; const b=e.target.closest('[data-fx],[data-fxw]'); if(!b) return; e.preventDefault(); featPress(b); });
 // Settings switch
 { const mw=$('#tMw'), lab=mw&&mw.closest('label'); if(lab){ const l=document.createElement('label'); l.className='t'; l.innerHTML=`Names of places on planets and moons <input type="checkbox" class="sw" id="tFeat"${featOn.v?' checked':''}>`; lab.after(l);
@@ -25931,7 +25963,7 @@ const IDLE={ secs:15, last:performance.now(), on:false, down:false };
 try{ const v=localStorage.getItem(IDLE_KEY); if(v!=null&&v!==''&&isFinite(+v)) IDLE.secs=Math.max(0,Math.min(300,+v)); }catch(e){}
 { const st=document.createElement('style'); st.textContent=`
 body .glass,#gbar,#cLch{transition:opacity .45s ease}
-body.ui-idle .glass:not(#err):not(#toast),body.ui-idle #gbar,body.ui-idle #cLch{opacity:0!important;pointer-events:none!important}
+body.ui-idle .glass:not(#err):not(#toast),body.ui-idle #gbar,body.ui-idle #cLch{opacity:0!important}
 #idleRow{display:flex;align-items:center;gap:8px} #idleRow input{flex:1} #idleVal{min-width:54px;text-align:right;font-variant-numeric:tabular-nums}`;
   document.head.appendChild(st); }
 function idleWake(){ IDLE.last=performance.now(); if(IDLE.on){ IDLE.on=false; document.body.classList.remove('ui-idle'); } }
@@ -25950,7 +25982,13 @@ function idleTick(){
 }
 for(const ev of ['pointermove','mousemove','wheel','keydown','touchstart','touchmove','focusin'])
   window.addEventListener(ev,idleWake,{capture:true,passive:true});
-window.addEventListener('pointerdown',()=>{ IDLE.down=true; idleWake(); },{capture:true,passive:true});
+// While the menus are faded out they still sit where they were, so a touch there would press a button you cannot see.
+// That first touch only brings them back; the next one presses. A touch on the open view goes through as usual.
+const IDLE_SEL='.glass:not(#err):not(#toast),#gbar,#cLch';
+window.addEventListener('pointerdown',e=>{
+  if(IDLE.on&&e.target&&e.target.closest){ const el=e.target.closest(IDLE_SEL); if(el){ IDLE.eat={el,until:performance.now()+1200}; e.preventDefault(); e.stopPropagation(); } }
+  IDLE.down=true; idleWake(); },{capture:true,passive:false});
+window.addEventListener('click',e=>{ const k=IDLE.eat; if(!k) return; IDLE.eat=null; if(performance.now()<k.until&&k.el.contains(e.target)){ e.preventDefault(); e.stopPropagation(); } },true);
 window.addEventListener('mousedown',()=>{ IDLE.down=true; idleWake(); },{capture:true,passive:true});
 for(const ev of ['pointerup','pointercancel','mouseup','touchend','blur']) window.addEventListener(ev,()=>{ IDLE.down=false; IDLE.last=performance.now(); },{capture:true,passive:true});
 setInterval(idleTick,500);
@@ -26152,6 +26190,309 @@ function sepWatch(L,td){
 { const st=document.createElement('style'); st.textContent=`.sepw{margin:4px 0 6px;padding-left:18px;font-size:12.5px;line-height:1.5} .sepw li.done{color:#9fb4cc} .sepw .lk{background:none;border:0;padding:0;color:#8fd3ff;cursor:pointer;font:inherit;text-decoration:underline}`; document.head.appendChild(st);
   document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-sepw]'); if(!b) return; e.preventDefault(); e.stopPropagation(); if(selected&&selected.kind==='launch') sepWatch(selected,+b.dataset.sepw); },true); }
 SKY2.sepw={sepList,sepWatch};
+
+/* ---------- Phones and tablets: no stuck highlights, no tap delay ----------
+   A touch screen has no pointer resting over a button, but browsers keep the last tapped button in its hover look until
+   something else is tapped, which reads as a stuck button. On screens that cannot hover, the hover looks are taken out
+   (the pressed look stays). Buttons and other controls also answer a tap at once, without waiting to see if it is a
+   double tap to zoom, and the grey flash some phones draw over a tapped control is turned off. */
+function hov9Strip(list){
+  for(let i=list.length-1;i>=0;i--){ const r=list[i];
+    if(r.cssRules&&!r.selectorText){ try{ hov9Strip(r.cssRules); }catch(e){} continue; }
+    const sel=r.selectorText; if(!sel||sel.indexOf(':hover')<0) continue;
+    const keep=sel.split(',').filter(s=>s.indexOf(':hover')<0);
+    try{ if(keep.length) r.selectorText=keep.join(','); else (r.parentRule||r.parentStyleSheet).deleteRule(i); }catch(e){}
+  } }
+function hov9Run(){ for(const sh of document.styleSheets){ try{ hov9Strip(sh.cssRules); }catch(e){} } }
+const hov9None=matchMedia('(hover:none)').matches||(coarse&&!matchMedia('(hover:hover)').matches);
+if(hov9None){ hov9Run(); setTimeout(hov9Run,2000); }
+{ const st=document.createElement('style'); st.textContent=`
+button,select,input,a,summary,label,.gcard,.fr,.chip,.lk,[data-fx],[data-fxw]{touch-action:manipulation}
+#zoom button{touch-action:none}
+*{-webkit-tap-highlight-color:transparent}
+@media (hover:none){ button:active,.gcard:active,.chip:active,summary:active{background:rgba(143,211,255,.16)} }`; document.head.appendChild(st); }
+SKY2.hov9={hov9Run,hov9None};
+
+/* ---------- What you picked stays solid (v9.4) ----------
+   With something picked in the Solar System view, only the names of the Sun and the planets and of things tied to what you
+   picked stay up: for a planet or moon, its own moons, places, events and sister moons; for Earth also the Moon, launches,
+   satellites and stations, your own spot, close asteroid passes, meteor showers and spacecraft near Earth. Everything else's
+   name steps aside until you pick something else or close the popup. Names on the far backdrop (galaxies, star systems,
+   meteor radiants, fiction stars) no longer show through a globe, so a planet in front of them reads as solid.
+   What you point at always keeps its name. Settings has a switch for it (on to start). */
+const PICK9_KEY='ue-picknames';
+const PICK9={on:true};
+try{ const v=localStorage.getItem(PICK9_KEY); if(v==='0') PICK9.on=false; }catch(e){}
+function pick9Target(){
+  if(!PICK9.on||state.mode!=='solar') return null;
+  if(selected) return selected.kind==='feat'?selected.w:selected;
+  const f=fly.follow||(fly.anim&&fly.anim.o); return f&&(f.kind==='body'||f.kind==='smoon')?f:null;
+}
+function pick9EarthSide(t){ const e=bodyByKey.earth; return t===e||t===bodyByKey.moon||t.kind==='launch'||t.kind==='sat'||t.kind==='iss'||t.kind==='scope'||t.kind==='here'||t.kind==='neo'||(t.kind==='feat'&&t.w===e)||(t.kind==='event'&&t.parent===e); }
+function pick9Near(o,c,k){ if(!o.pos||!c.pos) return false; return o.pos.distanceTo(c.pos)<k; }
+function pick9Keep(o,t){
+  if(!o) return false;
+  if(o===t||o===selected||o===hover) return true;
+  const e=bodyByKey.earth, moon=bodyByKey.moon;
+  if(o.kind==='body') return o!==moon||pick9EarthSide(t)||t===moon;       // the Sun and the planets always; the Moon with Earth
+  if(t.kind==='body'||t.kind==='smoon'){
+    if(occRelated(o,{obj:t})) return true;                                  // its moons, places, events, sister moons, its planet
+    if(o.kind==='event'&&o.parent===t) return true;
+  }
+  if(pick9EarthSide(t)){
+    if(o.kind==='feat') return o.w===e;
+    if(o.kind==='event') return o.parent===e||o.parent===moon;
+    if(o.kind==='launch'||o.kind==='here'||o.kind==='ptrS'||o.kind==='neo'||o.kind==='shower'||o.kind==='iss'||o.kind==='sat'||o.kind==='card') return true;
+    if(o.kind==='craft') return pick9Near(o,e,Math.max(moon?e.pos.distanceTo(moon.pos)*6:0,e.disp*30));
+  }
+  if(o.kind==='ptrS') return true;                                          // the arrow toward a far target you asked for
+  return false;
+}
+{ const _pl=placeLabels; placeLabels=function(list,cam,enabled,hl){
+    const t=(list===slabels||(list===labels&&state.mode==='solar'))?pick9Target():null;
+    if(t){ const en=enabled; enabled=o=>pick9Keep(o,t)&&en(o); }
+    return _pl(list,cam,enabled,hl); }; }
+/* backdrop names: what is picked decides, and a globe in front covers them */
+function pick9Covered(o){
+  if(!o.v||!OCC.list.length) return false;
+  const p=projWith(camera,o.v); if(!p) return false;
+  const tanH=Math.tan(fcam.fov*D2R/2);
+  for(const g of OCC.list){ const q=projWith(fcam,g.pos); if(!q) continue; const r=g.r/(g.d*tanH)*H/2;
+    const dx=p.x-q.x, dy=p.y-q.y; if(dx*dx+dy*dy<r*r) return true; }
+  return false;
+}
+{ const _bo=backOn; backOn=function(o){ if(!_bo(o)) return false; const t=pick9Target(); if(t&&!pick9Keep(o,t)) return false; return !pick9Covered(o); }; }
+/* the switch, in Settings beside the names of places */
+{ const ref=document.getElementById('tFeat'), lab=ref&&ref.closest('label');
+  if(lab){ const l=document.createElement('label'); l.className='t'; l.innerHTML=`With something picked, hide unrelated names <input type="checkbox" class="sw" id="tPickN"${PICK9.on?' checked':''}>`; lab.after(l);
+    l.querySelector('input').addEventListener('change',e=>{ PICK9.on=e.target.checked; try{ localStorage.setItem(PICK9_KEY,PICK9.on?'1':'0'); }catch(err){}
+      toast(PICK9.on?'With something picked, only the planets and names tied to it show.':'All names show, whatever is picked.'); }); } }
+SKY2.pick9={PICK9,pick9Target,pick9Keep,pick9Covered};
+
+/* ---------- The popup can be moved; two-finger zoom (v9.4) ----------
+   A handle beside the popup's close button moves it: drag with the left mouse button, or press and drag with a finger.
+   Once moved, the popup stays where you put it (for every object, and next visit) instead of following the object.
+   Double-click or double-tap the handle, or double right-click the popup, to send it back to following.
+   Two fingers on the view zoom the usual way: spread apart to zoom in, pinch together to zoom out. Settings can reverse it. */
+{ const st=document.createElement('style'); st.textContent=`
+#tip .x{display:inline-flex}
+#tip .tmv{position:absolute;right:44px;top:8px;width:34px;height:34px;min-height:0;padding:0;display:inline-flex;align-items:center;justify-content:center;z-index:3;background:transparent;border-color:transparent;color:var(--faint,#9fb4cc);cursor:grab;touch-action:none;font-size:17px;line-height:1}
+#tip .tmv:active,#tip.tdrag .tmv{cursor:grabbing;color:#fff}
+#tip h2{padding-right:72px}
+#tip.tdrag{transition:none;user-select:none}`; document.head.appendChild(st); }
+const TIPM={drag:null,lastTap:0};
+const tipMv=document.createElement('button');
+tipMv.className='tmv'; tipMv.id='tipM'; tipMv.type='button'; tipMv.setAttribute('aria-label','Move this popup (double-tap to let it follow again)'); tipMv.title='Drag to move. Double-click to let it follow the object again.'; tipMv.textContent='✥';
+$('#tipX').after(tipMv);
+function tipUnclean(){ tip.classList.remove('pinned'); for(const k of ['left','top','right','bottom','transform','width','max-height','overflow-y']) tip.style.removeProperty(k); }
+function tipPinned(){ return !!(layout.tip&&layout.tip.p); }
+function tipPinApply(){
+  const S=tip.style;
+  if(!tipPinned()){ if(tip.classList.contains('pinned')){ tipUnclean(); placeTipLast(); } return; }
+  const sc=(layout.tip&&layout.tip.s)||1, w=tip.offsetWidth*sc, h=tip.offsetHeight*sc;
+  const x=clampN(layout.tip.p[0],0,1)*Math.max(0,innerWidth-w), y=clampN(layout.tip.p[1],0,1)*Math.max(0,innerHeight-80);
+  S.setProperty('max-height',Math.max(80,(innerHeight-y-10)/sc).toFixed(0)+'px','important'); S.setProperty('overflow-y','auto','important');
+  if(!tip.classList.contains('pinned')){ tip.classList.add('pinned'); if(phoneish()||coarse) S.setProperty('width',Math.min(320,innerWidth-20)+'px','important'); }
+  S.setProperty('left',x.toFixed(1)+'px','important'); S.setProperty('top',y.toFixed(1)+'px','important');
+  S.setProperty('right','auto','important'); S.setProperty('bottom','auto','important');
+  S.setProperty('transform',sc!==1?`scale(${sc})`:'none','important'); S.transformOrigin='0 0';
+}
+{ const _pt=placeTip; placeTip=function(x,y){ if(tipPinned()){ tipPinApply(); return; } if(tip.classList.contains('pinned')) tipUnclean(); _pt(x,y); }; }
+{ const _st=showTip; showTip=function(o){ _st(o); if(tipPinned()||tip.classList.contains('pinned')) tipPinApply(); }; }
+function tipUnpin(){ if(layout.tip){ delete layout.tip.p; if(!Object.keys(layout.tip).length) delete layout.tip; } tipPinApply(); saveLayout(); if(typeof tipFollowSync==='function') tipFollowSync(); }
+tipMv.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='mouse'&&e.button!==0) return;
+  e.preventDefault(); e.stopPropagation(); try{ tipMv.setPointerCapture(e.pointerId); }catch(err){}
+  const r=tip.getBoundingClientRect();
+  TIPM.drag={id:e.pointerId,ox:e.clientX-r.left,oy:e.clientY-r.top,x0:e.clientX,y0:e.clientY,moved:false};
+});
+tipMv.addEventListener('pointermove',e=>{ const d=TIPM.drag; if(!d||d.id!==e.pointerId) return; e.preventDefault(); e.stopPropagation();
+  if(!d.moved&&Math.hypot(e.clientX-d.x0,e.clientY-d.y0)<4) return;
+  if(!d.moved){ d.moved=true; tip.classList.add('tdrag'); }
+  const sc=(layout.tip&&layout.tip.s)||1, w=tip.offsetWidth*sc, h=tip.offsetHeight*sc;
+  const fw=Math.max(1,innerWidth-w), fh=Math.max(1,innerHeight-80);
+  const x=clampN(e.clientX-d.ox,0,fw), y=clampN(e.clientY-d.oy,0,fh);
+  layout.tip=Object.assign(layout.tip||{},{p:[x/fw,y/fh]}); tipPinApply(); });
+function tipDragEnd(e){ const d=TIPM.drag; if(!d||d.id!==e.pointerId) return; TIPM.drag=null; tip.classList.remove('tdrag');
+  if(d.moved){ saveLayout(); if(typeof tipFollowSync==='function') tipFollowSync(); return; }
+  const now=performance.now(); if(now-TIPM.lastTap<380){ TIPM.lastTap=0; if(tipPinned()){ tipUnpin(); toast('The popup follows the object again.'); } } else TIPM.lastTap=now; }
+tipMv.addEventListener('pointerup',tipDragEnd); tipMv.addEventListener('pointercancel',tipDragEnd);
+tipMv.addEventListener('click',e=>{ e.stopPropagation(); });
+addEventListener('resize',()=>{ if(tipPinned()) tipPinApply(); });
+/* two-finger zoom direction */
+const PINCH9_KEY='ue-pinch';
+const PINCH9={rev:false};   // the usual way: spread apart zooms in, pinch together zooms out. Settings can reverse it.
+try{ if(localStorage.getItem(PINCH9_KEY)==='rev') PINCH9.rev=true; }catch(e){}
+function pinch9Rev(){ return PINCH9.rev; }
+// iPhones and iPads zoom the whole page on a pinch even when told not to; the view handles pinches itself
+for(const ev of ['gesturestart','gesturechange']) document.addEventListener(ev,e=>e.preventDefault(),{passive:false});
+SKY2.tipm={TIPM,tipPinned,tipPinApply,tipUnpin,PINCH9};
+
+/* ---------- v9.4: press and hold to lock on an item; touch, mouse and popup settings together ----------
+   Press and hold on an item (a finger, or the left mouse button held still over it) for about half a second: it becomes the
+   locked item. While you keep holding, dragging turns the view around it and scrolling or pinching zooms on it, and nothing
+   else under your finger takes over. Letting go ends the lock; the item stays picked. A switch in Settings turns it off.
+   Settings gets a "Touch, mouse and popup" part that gathers the ways you control the view: the hold lock, two-finger zoom
+   direction, whether the popup follows what you pick, how long before the menus fade, and the place you watch from. */
+{ const st=document.createElement('style'); st.textContent=`
+#hold9{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:60;padding:6px 12px;border-radius:999px;font:600 12.5px/1.2 var(--ui);color:#fff;background:rgba(20,40,70,.85);border:1px solid rgba(143,211,255,.55);pointer-events:none;opacity:0;transition:opacity .15s;white-space:nowrap;max-width:92vw;overflow:hidden;text-overflow:ellipsis}
+#hold9.on{opacity:1}
+#ctlSec .note{font-size:11px;color:#9fb4cc;margin:2px 0 6px;line-height:1.35}
+#ctlSec .placeBtn{width:100%;margin:2px 0 4px;text-align:left}`; document.head.appendChild(st); }
+const HOLD9_KEY='ue-holdlock', HOLD9_MS=450;
+const HOLD9={on:true,p:null,lock:null};
+try{ if(localStorage.getItem(HOLD9_KEY)==='0') HOLD9.on=false; }catch(e){}
+const hold9Tag=document.createElement('div'); hold9Tag.id='hold9'; hold9Tag.setAttribute('role','status'); document.body.appendChild(hold9Tag);
+function hold9Name(o){ return (o&&(o.name||o.label||o.key))||'this'; }
+function hold9Start(o){
+  HOLD9.lock=o; HOLD9.p=null;
+  if(state.mode==='solar'&&o.pos&&o.pos.isVector3&&(o.kind==='body'||o.kind==='comet'||o.kind==='craft'||o.kind==='smoon')){
+    // lock where you are: the camera turns to face it and keeps this distance, so a drag circles around it
+    const d=fcam.position.distanceTo(o.pos); if(d>1e-9){
+      fly.anim=null; setFollow(o,Math.max((()=>{ try{ return minDist(o)||0; }catch(err){ return 0; } })(),d),fcam.position.clone().sub(o.pos).normalize()); updateFreeBtn();
+      selected=o; showTip(o); }
+    else focus(o);
+  } else focus(o);
+  hold9Tag.textContent='Locked on '+hold9Name(o)+'. Drag to turn, scroll or pinch to zoom.'; hold9Tag.classList.add('on');
+  try{ if(navigator.vibrate) navigator.vibrate(15); }catch(e){}
+}
+function hold9End(){ HOLD9.p=null; if(HOLD9.lock){ HOLD9.lock=null; hold9Tag.classList.remove('on'); } }
+function hold9Check(){
+  const p=HOLD9.p; if(!p||HOLD9.lock) return;
+  if(performance.now()-p.t<HOLD9_MS) return;
+  HOLD9.p=null;
+  const o=pick(p.x,p.y,p.touch); if(o) hold9Start(o);
+}
+cv.addEventListener('pointerdown',e=>{
+  if(!HOLD9.on||(e.ctrlKey&&e.altKey)) return;
+  if(e.pointerType==='mouse'&&e.button!==0) return;
+  if(HOLD9.lock||HOLD9.p){ HOLD9.p=null; return; }   // a second finger: pinch, not a new hold
+  HOLD9.p={x:e.clientX,y:e.clientY,t:performance.now(),id:e.pointerId,touch:e.pointerType!=='mouse'};
+});
+cv.addEventListener('pointermove',e=>{ const p=HOLD9.p; if(p&&p.id===e.pointerId){ if(Math.hypot(e.clientX-p.x,e.clientY-p.y)>8) HOLD9.p=null; else hold9Check(); } });
+for(const ev of ['pointerup','pointercancel']) cv.addEventListener(ev,()=>{ if(ptrs.size===0) hold9End(); else if(HOLD9.p) HOLD9.p=null; });
+addEventListener('blur',hold9End);
+{ const _ue=updateEphemeris; updateEphemeris=function(ms){ const r=_ue(ms); if(HOLD9.p) hold9Check(); return r; }; }
+// while locked in the sky view the item stays in the middle: a drag doesn't swing the sky away from it
+{ const _lk=look; look=function(dx,dy,g){ if(HOLD9.lock&&state.mode==='sky'){ state.vy=state.vp=0; return; } return _lk(dx,dy,g); }; }
+
+/* ---- Settings: Touch, mouse and popup ---- */
+function tipFollowSync(){ const c=document.getElementById('tTipF'); if(c) c.checked=!tipPinned(); }
+{ const _dr=dblRight; dblRight=function(x,y){ const r=_dr(x,y); tipFollowSync(); return r; }; }
+{ const lay=[...document.querySelectorAll('#panel details.sec')].find(d=>/Layout/.test(d.querySelector('summary').textContent));
+  const sec=document.createElement('details'); sec.className='sec'; sec.id='ctlSec';
+  sec.innerHTML=`<summary><svg class="i" viewBox="0 0 24 24"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11M12 10V4.5a1.5 1.5 0 0 1 3 0V11M15 10.5V6.5a1.5 1.5 0 0 1 3 0V14a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-2.7L3.5 13.6a1.5 1.5 0 0 1 2.4-1.8L9 15"/></svg>Touch, mouse and popup<svg class="i chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
+<div class="body">
+<label class="t">Press and hold locks on an item <input type="checkbox" class="sw" id="tHold"${HOLD9.on?' checked':''}></label>
+<div class="note">Hold a finger, or the left mouse button, still on something for half a second. While you keep holding, dragging turns around it and scrolling or pinching zooms on it. Let go to unlock.</div>
+<label class="t">Reverse two-finger zoom <input type="checkbox" class="sw" id="tPinchR"${PINCH9.rev?' checked':''}></label>
+<div class="note" id="pinchNote"></div>
+<label class="t">Popup follows what you pick <input type="checkbox" class="sw" id="tTipF"${tipPinned()?'':' checked'}></label>
+<div class="note">Off keeps the popup where it is. You can also drag it by the ✥ handle beside its X, and double-tap the handle to make it follow again.</div>
+<div id="ctlIdle"></div>
+<div class="cap lab">Your place</div>
+<button id="ctlPlace" class="placeBtn" type="button"></button>
+</div>`;
+  if(lay) lay.before(sec); else document.getElementById('panel').appendChild(sec);
+  // the fade-out setting moves here from Navigate, and the spotlight dimming joins Layout and graphics
+  const idleIn=document.getElementById('idleIn');
+  if(idleIn){ const row=idleIn.parentElement, cap=row.previousElementSibling, note=document.getElementById('idleNote'), box=document.getElementById('ctlIdle');
+    if(cap&&cap.classList.contains('lab')) box.appendChild(cap); box.appendChild(row); if(note){ note.classList.add('note'); box.appendChild(note); } }
+  const dimIn=document.getElementById('dimIn'), layBody=lay&&lay.querySelector('.body');
+  if(dimIn&&layBody){ const row=dimIn.parentElement, cap=row.previousElementSibling, note=document.getElementById('fzNote'), first=layBody.querySelector('p.cap')||null;
+    for(const el of [cap&&cap.classList.contains('lab')?cap:null,row,note]) if(el) layBody.insertBefore(el,first); }
+  const pn=document.getElementById('pinchNote');
+  const pinchTxt=()=>{ pn.textContent=PINCH9.rev?'Now: pinch fingers together to zoom in, spread them apart to zoom out.':'Now: spread fingers apart to zoom in, pinch them together to zoom out (the usual way).'; };
+  pinchTxt();
+  document.getElementById('tHold').addEventListener('change',e=>{ HOLD9.on=e.target.checked; if(!HOLD9.on) hold9End(); try{ localStorage.setItem(HOLD9_KEY,HOLD9.on?'1':'0'); }catch(err){} });
+  document.getElementById('tPinchR').addEventListener('change',e=>{ PINCH9.rev=e.target.checked; pinchTxt(); try{ localStorage.setItem(PINCH9_KEY,PINCH9.rev?'rev':'std'); }catch(err){} });
+  document.getElementById('tTipF').addEventListener('change',e=>{
+    if(e.target.checked){ tipUnpin(); return; }
+    const r=tip.getBoundingClientRect(), sc=(layout.tip&&layout.tip.s)||1, w=tip.offsetWidth*sc;
+    const x=r.width?r.left:10, y=r.width?r.top:Math.max(10,innerHeight-tip.offsetHeight*sc-12);
+    layout.tip=Object.assign(layout.tip||{},{p:[clampN(x/Math.max(1,innerWidth-w),0,1),clampN(y/Math.max(1,innerHeight-80),0,1)]});
+    tipPinApply(); saveLayout(); });
+  const pb=document.getElementById('ctlPlace'), hl=document.getElementById('hLoc');
+  const placeTxtNow=()=>{ pb.textContent=(hl&&hl.textContent?hl.textContent:'Choose a place')+'  ·  Change'; };
+  placeTxtNow(); if(hl) new MutationObserver(placeTxtNow).observe(hl,{childList:true,characterData:true,subtree:true});
+  pb.addEventListener('click',()=>{ if(hl) hl.click(); });
+}
+SKY2.hold9={HOLD9,hold9Start,hold9End,hold9Check,tipFollowSync};
+
+/* ---------- v9.4: nothing cut off on a small phone, and windows that scroll easily ----------
+   On a phone every window fits inside the screen (the visible part, without the browser's bars), long words and numbers wrap
+   instead of running off the edge, and lines that used to end in "…" show in full.
+   Scrolling a window: a one-finger drag scrolls it as usual, also over the popup's little globe (sideways turns the globe).
+   Press and hold anywhere in a window for a moment, then drag: the window scrolls with your finger (or mouse), whatever is under
+   it, and nothing behind it moves or zooms. Letting go after a drag doesn't press the button you started on.
+   The mouse wheel over a window scrolls the window and never zooms; hold the button on the globe to zoom the globe with the wheel.
+   Both are switches in Settings > Touch, mouse and popup. */
+{ const st=document.createElement('style'); st.textContent=`
+@media (max-width:700px),(pointer:coarse){
+  #tip{max-height:68vh;max-height:68dvh;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+  #panel{max-height:calc(100vh - 240px);max-height:calc(100dvh - 150px);overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+  #gallery{height:78vh;height:78dvh}
+  #locBox,#findList{max-height:calc(100vh - 20px);max-height:calc(100dvh - 20px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+  .glass,#gallery,#locBox{max-width:calc(100vw - 12px)}
+  #tip,#tip *,#panel *,#gallery *,#locBox *,#findList *{overflow-wrap:anywhere}
+  #tip dl{grid-template-columns:auto minmax(0,1fr)}
+  #tip dd,#tip dt{min-width:0}
+  #tip img,#tip canvas,#tip video,#tip svg{max-width:100%}
+  #tip table,#panel table,#gallery table{display:block;max-width:100%;overflow-x:auto}
+  table.pl td{white-space:normal}
+  .gcard .k,#findList .fr{white-space:normal;overflow:visible;text-overflow:clip}
+  #hLoc{max-width:52vw;white-space:normal;overflow:visible;text-overflow:clip}
+  #gTabs{flex-wrap:wrap}
+  #gTabs button{white-space:normal}
+}
+body.scrollwin #globe{touch-action:pan-y}
+.grabbing{outline:2px dashed rgba(120,200,255,.85);outline-offset:-2px;cursor:grabbing!important}
+.grabbing *{cursor:grabbing!important}`; document.head.appendChild(st); }
+const GRAB_KEY='ue-grabscroll', WINSCR_KEY='ue-winscroll', GRAB_MS=350;
+const GRAB={on:true,winScroll:true,g:null,eatUntil:0,eatEl:null};
+try{ if(localStorage.getItem(GRAB_KEY)==='0') GRAB.on=false; if(localStorage.getItem(WINSCR_KEY)==='0') GRAB.winScroll=false; }catch(e){}
+document.body.classList.toggle('scrollwin',GRAB.winScroll);
+const GRAB_WIN='#tip,#panel,#gallery,#locBox,#findList,.glass';
+function grabPane(el){
+  const win=el&&el.closest&&el.closest(GRAB_WIN); if(!win) return null;
+  for(let n=el;n&&n.nodeType===1;n=n.parentElement){
+    const cs=getComputedStyle(n), oy=/(auto|scroll)/.test(cs.overflowY)&&n.scrollHeight>n.clientHeight+1, ox=/(auto|scroll)/.test(cs.overflowX)&&n.scrollWidth>n.clientWidth+1;
+    if(oy||ox) return n;
+    if(n===win) break; }
+  return null;
+}
+function grabStart(){ const g=GRAB.g; if(!g||g.on) return; g.on=true; g.pane.classList.add('grabbing'); try{ if(navigator.vibrate) navigator.vibrate(10); }catch(e){} }
+function grabEnd(e){ const g=GRAB.g; if(!g||(e&&e.pointerId!==g.id)) return; GRAB.g=null; clearTimeout(g.tm);
+  if(g.on){ g.pane.classList.remove('grabbing'); if(g.moved){ GRAB.eatUntil=performance.now()+450; GRAB.eatEl=g.pane; } } }   // a long press that never moved still presses the button
+addEventListener('pointerdown',e=>{
+  if(!GRAB.on||GRAB.g||(e.pointerType==='mouse'&&e.button!==0)||(e.ctrlKey&&e.altKey)) return;
+  if(e.target.closest&&e.target.closest('input[type=range],input[type=text],input[type=search],input:not([type]),textarea,select,[contenteditable],.grab,#tipM')) return;   // the popup's move handle keeps its own drag
+  const pane=grabPane(e.target); if(!pane) return;
+  const g={pane,id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now(),st:pane.scrollTop,sl:pane.scrollLeft,on:false};
+  g.tm=setTimeout(()=>{ if(GRAB.g===g) grabStart(); },GRAB_MS); GRAB.g=g;
+},true);
+addEventListener('pointermove',e=>{ const g=GRAB.g; if(!g||e.pointerId!==g.id) return;
+  if(!g.on){ if(performance.now()-g.t>=GRAB_MS) grabStart();   // held still long enough: the window follows the finger from here
+    else{ if(Math.hypot(e.clientX-g.x,e.clientY-g.y)>8){ clearTimeout(g.tm); GRAB.g=null; } return; } }   // a normal drag: the browser scrolls it
+  e.stopPropagation(); if(e.cancelable) e.preventDefault();
+  if(Math.hypot(e.clientX-g.x,e.clientY-g.y)>8) g.moved=true;
+  g.pane.scrollTop=g.st-(e.clientY-g.y); g.pane.scrollLeft=g.sl-(e.clientX-g.x);
+},true);
+addEventListener('touchmove',e=>{ if(GRAB.g&&GRAB.g.on&&e.cancelable) e.preventDefault(); },{capture:true,passive:false});
+addEventListener('pointerup',grabEnd,true); addEventListener('pointercancel',grabEnd,true);
+addEventListener('click',e=>{ if(GRAB.eatEl&&performance.now()<GRAB.eatUntil&&GRAB.eatEl.contains(e.target)){ e.stopPropagation(); e.preventDefault(); GRAB.eatEl=null; } },true);
+// the wheel over the popup's globe scrolls the popup, unless the mouse button is held on the globe
+addEventListener('wheel',e=>{ if(!GRAB.winScroll||e.ctrlKey||e.altKey||e.shiftKey) return; const g=e.target.closest&&e.target.closest('#globe');
+  if(g&&!(globe&&globe.drag)) e.stopPropagation(); },{capture:true,passive:true});
+/* the switches, in Settings > Touch, mouse and popup */
+{ const ref=document.getElementById('ctlIdle'), sec=document.getElementById('ctlSec');
+  if(ref&&sec){ ref.insertAdjacentHTML('beforebegin',`<label class="t">Press and hold a window, then drag, to scroll it <input type="checkbox" class="sw" id="tGrab"${GRAB.on?' checked':''}></label>
+<div class="note">Hold a finger (or the mouse button) on a window for a moment, then drag: the window's text slides with it, even over buttons and the globe. Nothing behind it moves or zooms.</div>
+<label class="t">Scrolling over a window never zooms <input type="checkbox" class="sw" id="tWinScr"${GRAB.winScroll?' checked':''}></label>
+<div class="note">Over the popup's globe, a finger or the mouse wheel scrolls the popup. Drag sideways to turn the globe, or hold the mouse button on it and scroll to zoom it.</div>`);
+    document.getElementById('tGrab').addEventListener('change',e=>{ GRAB.on=e.target.checked; if(!GRAB.on) grabEnd(); try{ localStorage.setItem(GRAB_KEY,GRAB.on?'1':'0'); }catch(err){} });
+    document.getElementById('tWinScr').addEventListener('change',e=>{ GRAB.winScroll=e.target.checked; document.body.classList.toggle('scrollwin',GRAB.winScroll); try{ localStorage.setItem(WINSCR_KEY,GRAB.winScroll?'1':'0'); }catch(err){} }); } }
+SKY2.grab={GRAB,grabPane,grabStart,grabEnd};
 
 requestAnimationFrame(frame);
 window.__explorer={solar,renderer,clk,spots,spotBy,setGallery:o=>setGallery(o),renderGallery:()=>renderGallery(),setTab:t=>setTab(t),state,stars,cons,dsos,bodies,comets,crafts,eventsAll,focus,camera,fcam,fly,clk,setMode,updateEphemeris,planetEcl,Tof,cometEcl,craftEcl,flyTo,regionList,rg,kuiper,oortPts,dolly,launches,launchById,updateLaunches,gcatCount,lFlash,lPath,lHeads,gFlash,satSet,satGet,updateSats,pickSat,satDisp,getSatPts:()=>satPts,satScene,satLine,satActive:()=>satActive,mdl,JWST,updateModels,MODELS,flares,flareById,updateFlares,getSel:()=>selected,getSizes:()=>osz,getLayout:()=>layout,dashLines,pick,bodyMarks,starPts,sky2:()=>SKY2};   // handy for debugging in the console

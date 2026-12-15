@@ -27036,6 +27036,58 @@ function tripCopy(n){ try{ navigator.clipboard&&navigator.clipboard.writeText(n)
   row.querySelector('input').addEventListener('change',e=>{ LF9.on=e.target.checked; if(!LF9.on) LF9.auto=null; try{ localStorage.setItem(LF9.K,LF9.on?'1':'0'); }catch(err){} }); }
 SKY2.lf={LF9,LTRACK,followTracked,trackedSat,tripRoute,TRIP_STARS,tripRender,TRIP};
 
+/* ---------- v9.8: phone fixes ----------
+   1. Names in the sky turn with the phone. When the pointing view rolls the picture because the phone is held
+      sideways and the screen has not turned, each name turns by the same amount around the thing it names, so it
+      reads level with the horizon.
+   2. On a phone the clock gets its own row above the view bar, so it is never pushed off the side of the strip.
+   3. On a phone the view bar's buttons are twice as tall and wide, and every button, chip, switch and select
+      answers a press anywhere on it. */
+{ const _pl=placeLabels; placeLabels=function(list,cam,en,hl){ const r=_pl(list,cam,en,hl);
+    const a=state.mode==='sky'&&cam===camera?(state.roll||0):0, on=Math.abs(a)>0.03;
+    if(list) for(const L of list){ if(!L||!L.el) continue;
+      if(on&&L.shown&&isFinite(L.x)){
+        const ox=L.anchor?10:L.center?L.w/2:-(L.dx||0)*zoomScale(), oy=L.anchor?L.h/2:L.center?L.h/2:-(L.dy||0);
+        L.el.style.transformOrigin=ox.toFixed(1)+'px '+oy.toFixed(1)+'px';
+        L.el.style.transform=`translate(${L.x.toFixed(1)}px,${L.y.toFixed(1)}px) rotate(${a.toFixed(4)}rad)`; L._rot9=true; }
+      else if(L._rot9){ L._rot9=false; L.el.style.transformOrigin=''; if(L.shown&&isFinite(L.x)) L.el.style.transform=`translate(${L.x.toFixed(1)}px,${L.y.toFixed(1)}px)`; } }
+    return r; }; }
+
+{ const st=document.createElement('style'); st.textContent=`
+/* every press lands: the parts inside a button never catch the touch themselves, and taps never wait for a zoom */
+button,select,summary,label.t,.chip,.gcard,a{touch-action:manipulation}
+button>*,summary>*,.chip>*{pointer-events:none}
+@media (max-width:700px),(pointer:coarse){
+  /* the clock on its own row, the view buttons on the row below, both always fully on screen */
+  #dock{flex-wrap:wrap!important;overflow:visible!important;row-gap:2px;justify-content:center!important;padding-top:4px}
+  #dock #clock{order:-1;flex:1 1 100%;width:100%;justify-content:center;flex-wrap:wrap!important;row-gap:2px;gap:6px}
+  #dock #clock .when{flex:1 1 auto;min-width:0;justify-content:center;overflow:hidden}
+  #dock #clock .lch,#dock #clock .sat{max-width:38vw}
+  #dock #clock button{min-height:44px;min-width:48px;font-size:17px}
+  #dock #cSpeed{min-height:44px}
+  #dock #modes{flex:1 1 100%;width:100%;justify-content:space-evenly;gap:4px}
+  /* the view buttons: twice the size they were */
+  #dock #modes button{min-height:72px;padding:4px 16px;font-size:20px;gap:8px;border-radius:14px}
+  #dock #modes button .i{width:30px;height:30px}
+  #dock #modes button.zb{width:72px;min-width:72px;font-size:38px}
+  #dock #modes button#zfree{width:auto;min-width:72px;padding:0 12px;font-size:16px}
+  #dock #modes button#zphone svg{width:32px;height:32px}
+  #dock #modes .sep{margin:10px 2px}
+  /* everything else you can press is at least finger sized */
+  button,select,summary,.chip{min-height:44px}
+  #tipX,#gClose,.iconbtn{min-width:44px;min-height:44px}
+  label.t{min-height:44px}
+}
+@media (max-width:520px){
+  #dock #modes{overflow-x:auto;justify-content:flex-start;scrollbar-width:none}
+  #dock #modes::-webkit-scrollbar{display:none}
+  #dock #modes button{padding:4px 10px;font-size:17px}
+  #dock #modes button .long{display:none}#dock #modes button .short{display:inline}
+}
+@media (max-width:420px){ #dock #modes button.zb{width:60px;min-width:60px} #dock #modes button{padding:4px 8px} }
+`; document.head.appendChild(st); }
+SKY2.ph98=true;
+
 requestAnimationFrame(frame);
 window.__explorer={solar,renderer,clk,spots,spotBy,setGallery:o=>setGallery(o),renderGallery:()=>renderGallery(),setTab:t=>setTab(t),state,stars,cons,dsos,bodies,comets,crafts,eventsAll,focus,camera,fcam,fly,clk,setMode,updateEphemeris,planetEcl,Tof,cometEcl,craftEcl,flyTo,regionList,rg,kuiper,oortPts,dolly,launches,launchById,updateLaunches,gcatCount,lFlash,lPath,lHeads,gFlash,satSet,satGet,updateSats,pickSat,satDisp,getSatPts:()=>satPts,satScene,satLine,satActive:()=>satActive,mdl,JWST,updateModels,MODELS,flares,flareById,updateFlares,getSel:()=>selected,getSizes:()=>osz,getLayout:()=>layout,dashLines,pick,bodyMarks,starPts,sky2:()=>SKY2};   // handy for debugging in the console
 }

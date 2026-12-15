@@ -27088,6 +27088,441 @@ button>*,summary>*,.chip>*{pointer-events:none}
 `; document.head.appendChild(st); }
 SKY2.ph98=true;
 
+/* ---------- v10 AR, part 1, 2 and 5: direction sources, names in the 3D picture, press-by-feel buttons, glasses, side-by-side 3D ----------
+   Glasses head tracking is a port of src/headtracking.js from airobotika/stereoscope
+   (MIT License, Copyright (c) 2026 airobotika). Only the RayNeo GT path was tried on real glasses by its author;
+   the others follow community notes and are untested here. */
+const AR9={K:'ue-ar9-'};
+const ar9get=(k,d)=>{ try{ const v=localStorage.getItem(AR9.K+k); return v==null?d:v==='1'; }catch(e){ return d; } };
+const ar9set=(k,v)=>{ try{ localStorage.setItem(AR9.K+k,v?'1':'0'); }catch(e){} };
+const buzz9=ms=>{ try{ if(navigator.vibrate) navigator.vibrate(ms||12); }catch(e){} };
+
+/* ===== Glasses: read the head sensor over WebHID ===== */
+const GL9=(()=>{
+  const DEG=Math.PI/180, G=9.81, UPV=new V3(0,1,0);
+  const view=(b,o=0)=>new DataView(b.buffer,b.byteOffset+o,b.byteLength-o);
+  const int24=(b,o)=>((b[o]|(b[o+1]<<8)|(b[o+2]<<16))<<8)>>8;
+  const nsBetween=(a,b)=>Number(b-a)*1e-9;
+  const CRC=(()=>{ const t=new Uint32Array(256); for(let n=0;n<256;n++){ let c=n; for(let k=0;k<8;k++) c=c&1?0xedb88320^(c>>>1):c>>>1; t[n]=c>>>0; } return t; })();
+  const crc32=bytes=>{ let c=0xffffffff; for(const x of bytes) c=CRC[(c^x)&0xff]^(c>>>8); return (c^0xffffffff)>>>0; };
+  const RCMD={INFO:0,IMU_ON:1,IMU_OFF:2,D3:6,D2:7,ANCHOR:8};
+  const rcmd=(c,v=0)=>{ const f=new Uint8Array(64); f[0]=0x66; f[1]=c; f[2]=v; return f; };
+  const RAYNEO={name:'RayNeo',ids:[[0x3941,0xaf50],[0x1bbb,0xaf50]],
+    async start(send){ await send(rcmd(RCMD.IMU_OFF)).catch(()=>{}); await send(rcmd(RCMD.INFO)).catch(()=>{}); await send(rcmd(RCMD.ANCHOR,0)); await send(rcmd(RCMD.IMU_ON)); },
+    stop:send=>send(rcmd(RCMD.IMU_OFF)), display3D:on=>rcmd(on?RCMD.D3:RCMD.D2),
+    parse(b,ctx){ const o=b.length>=65&&b[0]===0?1:0; if(b.length-o<56||b[o]!==0x99||b[o+1]!==0x65) return null;
+      const v=view(b,o), f=x=>v.getFloat32(x,true); const ax=f(4),ay=f(8),az=f(12),gx=f(16),gy=f(20),gz=f(24), tick=v.getUint32(40,true), last=ctx.tick; ctx.tick=tick;
+      if(last===undefined) return null; return {w:[-gy*DEG,gz*DEG,-gx*DEG],a:[-ay,az,-ax],dt:((tick-last)>>>0)*100e-6}; } };
+  const xcmd=(cmd,data=[])=>{ const f=new Uint8Array(64), len=data.length+3; f[0]=0xaa; f[5]=len&0xff; f[6]=len>>8; f[7]=cmd; f.set(data,8); view(f).setUint32(1,crc32(f.subarray(5,5+len)),true); return f; };
+  const XREAL={name:'XREAL',ids:[[0x3318,0x0424],[0x3318,0x0428],[0x3318,0x0432],[0x3318,0x0426]],
+    start:send=>send(xcmd(0x19,[1])), stop:send=>send(xcmd(0x19,[0])),
+    parse(b,ctx){ if(b.length<42||b[0]!==1||b[1]!==2) return null; const v=view(b), gd=v.getUint32(14,true), ad=v.getUint32(29,true); if(!gd||!ad) return null;
+      const kg=v.getUint16(12,true)/gd*DEG, ka=v.getUint16(27,true)/ad*G, t=v.getBigUint64(4,true), last=ctx.time; ctx.time=t; if(last===undefined) return null;
+      return {w:[-int24(b,18)*kg,int24(b,24)*kg,int24(b,21)*kg],a:[-int24(b,33)*ka,int24(b,39)*ka,int24(b,36)*ka],dt:nsBetween(last,t)}; } };
+  const ROKID={name:'Rokid',ids:[0x162b,0x162c,0x162d,0x162e,0x162f,0x2002,0x2180].map(p=>[0x04d2,p]), start:async()=>{}, stop:async()=>{},
+    parse(b,ctx,ev){ const v=view(b), vec=o=>[v.getFloat32(o,true),v.getFloat32(o+4,true),v.getFloat32(o+8,true)];
+      if(b[0]===17&&b.length>=33){ const t=v.getBigUint64(1,true), last=ctx.time; ctx.time=t; if(last===undefined) return null; return {a:vec(9),w:vec(21),dt:nsBetween(last,t)}; }
+      if(b[0]===4&&b.length>=33){ const t=v.getBigUint64(9,true); if(b[1]===1) ctx.acc={t,a:vec(21)}; else if(b[1]===2) ctx.gyro={t,w:vec(21)};
+        if(!ctx.acc||!ctx.gyro||ctx.acc.t!==ctx.gyro.t) return null; const s={a:ctx.acc.a,w:ctx.gyro.w}; ctx.acc=ctx.gyro=null;
+        const last=ctx.host; ctx.host=ev.timeStamp; if(last===undefined) return null; s.dt=(ev.timeStamp-last)/1000; return s; }
+      return null; } };
+  const PROTOS=[RAYNEO,XREAL,ROKID];
+  const FILTERS=PROTOS.flatMap(p=>p.ids.map(([vendorId,productId])=>({vendorId,productId})));
+  const protoFor=d=>PROTOS.find(p=>p.ids.some(([v,pp])=>v===d.vendorId&&pp===d.productId));
+  const repBytes=ev=>{ const d=new Uint8Array(ev.data.buffer,ev.data.byteOffset,ev.data.byteLength); if(!ev.reportId) return d; const b=new Uint8Array(d.length+1); b[0]=ev.reportId; b.set(d,1); return b; };
+  const T={supported:typeof navigator!=='undefined'&&'hid' in navigator, devices:[], proto:null, connected:false, samples:0, onChange:null,
+    q:new THREE.Quaternion(), bias:new V3(), ctx:{}, needRe:true, lastSample:0,
+    _w:new V3(),_a:new V3(),_v:new V3(),_e:new V3(),_dq:new THREE.Quaternion(),_qi:new THREE.Quaternion(),_hd:new THREE.Quaternion(),_ri:new THREE.Quaternion()};
+  T.name=()=>(T.devices[0]&&T.devices[0].productName)||(T.proto&&T.proto.name)||'';
+  const onRep=ev=>{ if(!T.proto) return; const s=T.proto.parse(repBytes(ev),T.ctx,ev); if(s) integ(s); };
+  const onDisc=ev=>{ if(T.devices.includes(ev.device)) reset(); };
+  function reset(){ for(const d of T.devices) d.removeEventListener('inputreport',onRep); if(navigator.hid) navigator.hid.removeEventListener('disconnect',onDisc);
+    T.devices=[]; T.proto=null; T.connected=false; if(T.onChange) T.onChange(); }
+  async function send(frame){ const out=d=>d.collections&&d.collections.some(c=>c.outputReports&&c.outputReports.length);
+    const tg=T.devices.filter(out); const rs=await Promise.allSettled((tg.length?tg:T.devices).map(d=>d.sendReport(0,frame)));
+    if(!rs.some(r=>r.status==='fulfilled')) throw (rs.find(r=>r.status==='rejected')||{}).reason||new Error('The glasses took no command.'); }
+  async function open(ask){
+    if(T.devices.length&&T.devices.some(d=>d.opened)) return true;
+    if(!T.supported) throw new Error('This browser cannot read glasses. Use Chrome on an Android phone or a computer.');
+    let g=(await navigator.hid.getDevices()).filter(protoFor);
+    if(!g.length&&ask) g=(await navigator.hid.requestDevice({filters:FILTERS})).filter(protoFor);
+    if(!g.length) return false;
+    const f=g[0], devs=g.filter(d=>d.vendorId===f.vendorId&&d.productId===f.productId), errs=[];
+    for(const d of devs){ try{ if(!d.opened) await d.open(); }catch(err){ errs.push(err.message); } }
+    const op=devs.filter(d=>d.opened); if(!op.length) throw new Error('The glasses could not be opened ('+(errs[0]||'unknown reason')+'). Close other apps that use them and try again.');
+    T.proto=protoFor(f); T.devices=op; for(const d of op) d.addEventListener('inputreport',onRep); navigator.hid.addEventListener('disconnect',onDisc); return true; }
+  T.connect=async ask=>{ if(!(await open(ask))) return false; T.ctx={}; T.samples=0; T.q.identity(); T.bias.set(0,0,0); T.needRe=true;
+    await T.proto.start(send); T.connected=true; if(T.onChange) T.onChange(); return true; };
+  T.disconnect=async()=>{ if(!T.devices.length) return; await T.proto.stop(send).catch(()=>{}); await Promise.all(T.devices.map(d=>d.close().catch(()=>{}))); reset(); };
+  T.display3D=async on=>{ if(!T.devices.length||!T.proto||!T.proto.display3D) return false; await send(T.proto.display3D(on)); return true; };
+  T.recentre=()=>{ T.needRe=true; };
+  T.ready=()=>T.connected&&T.samples>=20&&performance.now()-T.lastSample<1500;
+  T.getRotation=out=>{ if(!T.connected||T.samples<20) return out.identity();
+    if(T.needRe){ T.needRe=false; T._ri.copy(T.q).invert(); T._v.set(0,0,-1).applyQuaternion(T.q); T._hd.setFromAxisAngle(UPV,Math.hypot(T._v.x,T._v.z)>1e-3?Math.atan2(-T._v.x,-T._v.z):0); }
+    return out.copy(T._hd).invert().multiply(T.q).multiply(T._ri).multiply(T._hd); };
+  function integ(s){ const dt=s.dt; if(!(dt>0&&dt<=0.1)) return; if(![...s.w,...s.a].every(Number.isFinite)) return;
+    const w=T._w.fromArray(s.w), a=T._a.fromArray(s.a), am=a.length(); if(am<1e-3) return;
+    const still=w.distanceTo(T.bias)<2.5*DEG&&Math.abs(am-G)<0.6; if(still) T.bias.lerp(w,0.0005); w.sub(T.bias);
+    a.multiplyScalar(1/am); T._v.copy(UPV).applyQuaternion(T._qi.copy(T.q).invert()); T._e.crossVectors(a,T._v);
+    w.addScaledVector(T._e,T.samples<400?8:0.4);
+    const ang=w.length()*dt; if(ang>1e-9){ T._dq.setFromAxisAngle(w.normalize(),ang); T.q.multiply(T._dq).normalize(); }
+    T.samples++; T.lastSample=performance.now(); }
+  T.autoOpen=async()=>{ try{ if(!T.supported) return false; const g=(await navigator.hid.getDevices()).filter(protoFor); if(!g.length) return false; return await T.connect(false); }catch(e){ return false; } };
+  if(T.supported) navigator.hid.addEventListener('connect',ev=>{ if(GLS.auto&&!T.connected&&protoFor(ev.device)) setTimeout(()=>T.connect(false).then(ok=>{ if(ok) toast('Glasses connected: '+T.name()+'. Look around to steer the view.'); }).catch(()=>{}),400); });
+  return T;
+})();
+
+/* ===== Direction sources: who steers the view ===== */
+const GLS={steer:ar9get('glsteer',true), auto:ar9get('glauto',true), base:null, applied:null, solBase:null, solApplied:null};
+const DIR9={src:'touch', head:new THREE.Quaternion(), _e:new THREE.Euler(0,0,0,'YXZ'), _q:new THREE.Quaternion(), _b:new THREE.Quaternion()};
+DIR9.glassesOn=()=>GLS.steer&&GL9.ready();
+DIR9.update=()=>{ DIR9.src=typeof XR9!=='undefined'&&XR9.presenting()?'xr':DIR9.glassesOn()?'glasses':(typeof phone!=='undefined'&&phone.on?'phone':'touch'); return DIR9.src; };
+const wrapA9=a=>{ while(a>Math.PI) a-=2*Math.PI; while(a<-Math.PI) a+=2*Math.PI; return a; };
+const _yAx9=new V3(0,1,0);
+function headEuler9(yaw){ DIR9._b.setFromAxisAngle(_yAx9,yaw); DIR9._q.copy(DIR9._b).multiply(DIR9.head); DIR9._e.setFromQuaternion(DIR9._q,'YXZ'); return DIR9._e; }
+/* Sky view: the view = where you were looking when you put the glasses on (or dragged to), turned by the head */
+function glassesSky(){
+  if(GLS.applied){ GLS.base.yaw+=wrapA9(state.yaw-GLS.applied.yaw); GLS.base.pitch=Math.max(-PMAX,Math.min(PMAX,GLS.base.pitch+(state.pitch-GLS.applied.pitch))); }   // drags, taps and turns from elsewhere move the base
+  else GLS.base={yaw:state.yaw,pitch:state.pitch};
+  GL9.getRotation(DIR9.head);
+  headEuler9(GLS.base.yaw);   // turning the head turns about true vertical; a drag up or down adds on top
+  state.pitch=Math.max(-PMAX,Math.min(PMAX,DIR9._e.x+GLS.base.pitch)); state.yaw=DIR9._e.y; state.roll=DIR9._e.z; state.vy=state.vp=0;
+  GLS.applied={yaw:state.yaw,pitch:state.pitch}; }
+{ const _pf=phoneFrame; phoneFrame=function(dt){ const r=_pf.apply(this,arguments); DIR9.update();
+    if(DIR9.src==='glasses'&&state.mode==='sky'){ if(phone.on) phoneStop(); glassesSky(); }
+    else if(GLS.applied){ GLS.applied=null; GLS.base=null; if(!phone.on) state.roll=0; }
+    return r; }; }
+/* Solar System: free flight turns with the head (and flies where you look); following an object, the head looks around it */
+const _gq9=new THREE.Quaternion();
+{ const _uf=updateFlight; updateFlight=function(dt,now){
+    const g=DIR9.src==='glasses', free=!fly.follow&&!fly.anim;
+    if(g&&free){ if(GLS.solApplied){ GLS.solBase.yaw+=wrapA9(fly.yaw-GLS.solApplied.yaw); GLS.solBase.pitch+=fly.pitch-GLS.solApplied.pitch; } else GLS.solBase={yaw:fly.yaw,pitch:fly.pitch};
+      GL9.getRotation(DIR9.head); headEuler9(GLS.solBase.yaw);
+      fly.pitch=Math.max(-1.55,Math.min(1.55,DIR9._e.x+GLS.solBase.pitch)); fly.yaw=DIR9._e.y; GLS.solRoll=DIR9._e.z; GLS.solApplied={yaw:fly.yaw,pitch:fly.pitch}; }
+    else if(!g||!free){ GLS.solApplied=null; GLS.solBase=null; }
+    const r=_uf.apply(this,arguments);
+    if(g&&free&&GLS.solRoll){ fcam.rotateZ(GLS.solRoll); fcam.updateMatrixWorld(); }
+    else if(g&&!free){ GL9.getRotation(_gq9); fcam.quaternion.multiply(_gq9); fcam.updateMatrixWorld(); }
+    return r; }; }
+
+/* ===== Names and popups inside the 3D picture (for headsets and side-by-side 3D) ===== */
+const IL9={pref:ar9get('lblin',true), force:false, active:false, pools:{sky:[],sol:[]}, cache:new Map(), pop:null, popKey:'', popT:0, ord:0};
+IL9.want=()=>IL9.pref&&((typeof SBS9!=='undefined'&&SBS9.on)||(typeof XR9!=='undefined'&&XR9.presenting()))||IL9.force;
+function lbl9Tex(text,big){
+  const key=(big?'B':'n')+text; let t=IL9.cache.get(key); if(t){ t.used=++IL9.ord; return t; }
+  if(IL9.cache.size>220){ const arr=[...IL9.cache.entries()].sort((a,b)=>a[1].used-b[1].used); for(const [k,v] of arr.slice(0,60)){ v.tex.dispose(); IL9.cache.delete(k); } }
+  const c=document.createElement('canvas'), g=c.getContext('2d'), fs=big?40:30; g.font=`600 ${fs}px system-ui,sans-serif`;
+  const w=Math.ceil(Math.min(900,g.measureText(text).width))+fs, h=Math.round(fs*1.5); c.width=w; c.height=h;
+  g.font=`600 ${fs}px system-ui,sans-serif`; g.fillStyle='rgba(4,10,20,0.55)'; const r=h/2; g.beginPath(); g.moveTo(r,0); g.arcTo(w,0,w,h,r); g.arcTo(w,h,0,h,r); g.arcTo(0,h,0,0,r); g.arcTo(0,0,w,0,r); g.fill();
+  g.fillStyle=big?'#ffe2a8':'#e8f2ff'; g.textBaseline='middle'; g.fillText(text,fs/2,h/2+1,w-fs);
+  const tex=new THREE.CanvasTexture(c); tex.minFilter=THREE.LinearFilter; tex.generateMipmaps=false;
+  t={tex,asp:w/h,used:++IL9.ord}; IL9.cache.set(key,t); return t; }
+function lbl9Sprite(sc){ const m=new THREE.SpriteMaterial({transparent:true,depthTest:false,depthWrite:false,sizeAttenuation:false}); const s=new THREE.Sprite(m); s.renderOrder=999; s.center.set(0.5,-0.35); s.visible=false; sc.add(s); return s; }
+const _l9=new V3();
+function lbl9Name(L){ return (L.el&&L.el.textContent||L.obj&&L.obj.name||'').trim().slice(0,48); }
+function lbl9Pos(o,inSol){ if(inSol) return o.pos||null; const v=o.v||o.skyV; return v?_l9.copy(v).normalize().multiplyScalar(600):null; }
+function lbl9Candidates(){
+  const out=[], seen=new Set(), push=(o,L,inSol)=>{ if(!o||seen.has(o)) return; seen.add(o); out.push({o,L,inSol}); };
+  const xr=typeof XR9!=='undefined'&&XR9.presenting();
+  if(state.mode==='sky'){
+    for(const L of labels) if(L.shown) push(L.obj,L,false);
+    if(xr) for(const L of labels){ const o=L.obj; if(out.length>70) break; if(!o||(o.v&&belowHz(o.v,1.5))) continue;
+      if(o.kind==='body'&&state.planets||o.kind==='star'&&state.starNames&&o.mag<1.0||o.kind==='con'&&state.conNames) push(o,L,false); }
+  } else {
+    for(const L of slabels) if(L.shown) push(L.obj,L,!!L.obj.pos);
+    if(xr) for(const L of slabels){ const o=L.obj; if(o&&o.kind==='body'&&(o.key!=='moon'||fcam.position.distanceTo(o.pos)<3)) push(o,L,true); }
+  }
+  if(selected&&!seen.has(selected)){ const inSol=state.mode==='solar'&&!!selected.pos; if(inSol?selected.pos:(selected.v||selected.skyV)) push(selected,null,inSol); }
+  return out.slice(0,80); }
+function lbl9Pop(){
+  if(!selected){ if(IL9.pop) IL9.pop.visible=false; return; }
+  const now=performance.now();
+  if(!IL9.pop){ const c=document.createElement('canvas'); c.width=640; c.height=300; const tex=new THREE.CanvasTexture(c); tex.minFilter=THREE.LinearFilter; tex.generateMipmaps=false;
+    IL9.pop={canvas:c,tex,sky:lbl9Sprite(scene),sol:lbl9Sprite(solar),visible:false}; for(const s of [IL9.pop.sky,IL9.pop.sol]){ s.material.map=tex; s.center.set(-0.08,0.5); } }
+  const P=IL9.pop; if(now-IL9.popT>500||IL9.popKey!==selected){ IL9.popT=now;
+    const tb=document.getElementById('tipBody'); let lines=(tb&&tb.innerText||selected.name||'').split('\n').map(s=>s.trim()).filter(Boolean);
+    const title=(selected.name||lines[0]||'').slice(0,40); if(lines[0]&&lines[0].startsWith(title.slice(0,10))) lines.shift();
+    const g=P.canvas.getContext('2d'); g.clearRect(0,0,640,300); g.fillStyle='rgba(4,10,20,0.5)'; g.fillRect(0,0,640,300); g.strokeStyle='rgba(143,211,255,0.6)'; g.lineWidth=3; g.strokeRect(1.5,1.5,637,297);
+    g.fillStyle='#ffe2a8'; g.font='700 40px system-ui,sans-serif'; g.textBaseline='top'; g.fillText(title,20,16,600);
+    g.fillStyle='#dce8f6'; g.font='500 26px system-ui,sans-serif'; let y=72; const wrap=s=>{ const out=[]; let cur=''; for(const w of s.split(' ')){ const t=cur?cur+' '+w:w; if(g.measureText(t).width>600&&cur){ out.push(cur); cur=w; } else cur=t; } if(cur) out.push(cur); return out; };
+    for(const ln of lines){ for(const s of wrap(ln)){ if(y>262) break; g.fillText(s,20,y,600); y+=32; } if(y>262) break; }
+    P.tex.needsUpdate=true; IL9.popKey=selected; }
+  const inSol=state.mode==='solar'&&!!selected.pos, p=lbl9Pos(selected,inSol), s=inSol?P.sol:P.sky, other=inSol?P.sky:P.sol; other.visible=false;
+  if(!p){ s.visible=false; return; } s.position.copy(p); const k=lbl9Size()*4.2; s.scale.set(k*640/300,k,1); s.visible=true; }
+function lbl9Size(){ const xr=typeof XR9!=='undefined'&&XR9.presenting(); if(xr) return 0.028; return 0.032*((state.mode==='sky'?state.fov:fcam.fov)/70); }
+function lbl9Update(){
+  const want=IL9.want();
+  if(want!==IL9.active){ IL9.active=want; document.body.classList.toggle('lbl9',want); }
+  if(!want){ for(const k in IL9.pools) for(const s of IL9.pools[k]) s.visible=false; if(IL9.pop){ IL9.pop.sky.visible=IL9.pop.sol.visible=false; } return; }
+  const list=lbl9Candidates(), used={sky:0,sol:0}, h=lbl9Size();
+  for(const c of list){ const name=c.L?lbl9Name(c.L):(c.o.name||''); if(!name) continue; const p=lbl9Pos(c.o,c.inSol); if(!p) continue;
+    const k=c.inSol?'sol':'sky', pool=IL9.pools[k]; let s=pool[used[k]]; if(!s){ s=lbl9Sprite(k==='sol'?solar:scene); pool.push(s); } used[k]++;
+    const t=lbl9Tex(name,c.o===selected); if(s.material.map!==t.tex){ s.material.map=t.tex; s.material.needsUpdate=true; }
+    s.position.copy(p); s.scale.set(h*t.asp,h,1); s.visible=true; }
+  for(const k in IL9.pools) for(let i=used[k];i<IL9.pools[k].length;i++) IL9.pools[k][i].visible=false;
+  lbl9Pop(); }
+{ const _ul=updateLabels; updateLabels=function(){ const r=_ul.apply(this,arguments); try{ lbl9Update(); }catch(e){ console.error(e); } return r; }; }
+
+/* ===== Side-by-side 3D: a left and a right picture for glasses in their 3D mode ===== */
+const SBS9={on:false, stereo:new THREE.StereoCamera(), rayneo:ar9get('sbsray',true)};
+SBS9.stereo.aspect=1;
+const _sbV=new THREE.Vector4();
+SBS9.eye=cam=>{ if(cam!==fcam) return 0;   // the sky and stars are far away: no depth between the eyes
+  const t=selected&&selected.pos||fly.follow&&fly.follow.pos; const d=t?fcam.position.distanceTo(t):fcam.position.length()*0.2; return Math.max(1e-9,d*0.03); };
+{ const _render=renderer.render.bind(renderer);
+  renderer.render=function(sc,cam){
+    if(!SBS9.on||(typeof XR9!=='undefined'&&XR9.presenting())||!cam||!cam.isPerspectiveCamera) return _render(sc,cam);
+    const st=SBS9.stereo; cam.updateMatrixWorld(); st.eyeSep=SBS9.eye(cam); st.update(cam); st.cameraL.layers.mask=st.cameraR.layers.mask=cam.layers.mask;
+    const sz=renderer.getSize(new THREE.Vector2()), hw=Math.floor(sz.x/2);
+    renderer.getViewport(_sbV); const sv=_sbV.clone(), was=renderer.getScissorTest();
+    renderer.setScissorTest(true);
+    renderer.setScissor(0,0,hw,sz.y); renderer.setViewport(0,0,hw,sz.y); _render(sc,st.cameraL);
+    renderer.setScissor(hw,0,sz.x-hw,sz.y); renderer.setViewport(hw,0,sz.x-hw,sz.y); _render(sc,st.cameraR);
+    renderer.setScissorTest(was); renderer.setViewport(sv); }; }
+SBS9.set=on=>{ SBS9.on=!!on; document.body.classList.toggle('sbs9',SBS9.on); const t=document.getElementById('tSbs9'); if(t) t.checked=SBS9.on;
+  if(SBS9.rayneo&&GL9.devices.length) GL9.display3D(SBS9.on).catch(()=>{}); };
+
+/* ===== Big buttons you can press by feel ===== */
+const FEEL9={pref:ar9get('feel',false), on:false};
+const feelIco={
+  out:'<svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="M7 10h6M15 15l5 5"/></svg>',
+  pick:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>',
+  in:'<svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="M7 10h6M10 7v6M15 15l5 5"/></svg>',
+  play:'<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>', pause:'<svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>',
+  close:'<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>', re:'<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.5-5.8"/><path d="M4 4v4h4"/></svg>',
+  sky:'<svg viewBox="0 0 24 24"><path d="M3 18h18"/><path d="M12 3l1.6 3.4L17 8l-3.4 1.6L12 13l-1.6-3.4L7 8l3.4-1.6z"/></svg>', sol:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><ellipse cx="12" cy="12" rx="9" ry="4"/></svg>',
+  menu:'<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>' };
+{ const d=document.createElement('div'); d.id='feel9'; d.setAttribute('aria-label','Big buttons you can press without looking');
+  d.innerHTML=`<div class="ftop"><button data-f="sky">${feelIco.sky}<span>Sky</span></button><button data-f="sol">${feelIco.sol}<span>Solar System</span></button><button data-f="re">${feelIco.re}<span>Recentre</span></button><button data-f="menu">${feelIco.menu}<span>Settings</span></button></div>
+<button class="fside fl" data-f="play">${feelIco.play}<span>Play</span></button><button class="fside fr" data-f="close">${feelIco.close}<span>Close</span></button>
+<div class="fbot"><button data-f="out">${feelIco.out}<span>Zoom out</span></button><button data-f="pick">${feelIco.pick}<span>Pick the middle</span></button><button data-f="in">${feelIco.in}<span>Zoom in</span></button></div><div id="feel9x"></div>`;
+  document.body.appendChild(d);
+  const st=document.createElement('style'); st.textContent=`#feel9{display:none;position:fixed;inset:0;z-index:40;pointer-events:none}
+body.feel9 #feel9{display:block}body.feel9 #dock{display:none!important}
+#feel9 button{pointer-events:auto;touch-action:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:2px solid rgba(143,211,255,.45);background:rgba(4,10,20,.42);color:#e8f2ff;font:600 15px var(--ui,system-ui);border-radius:18px;-webkit-tap-highlight-color:transparent;user-select:none}
+#feel9 button>*{pointer-events:none}#feel9 svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+#feel9 button.dn{background:rgba(255,207,122,.35);border-color:rgba(255,207,122,.9)}
+#feel9 .ftop{position:absolute;left:8px;right:8px;top:calc(8px + env(safe-area-inset-top,0px));height:13vh;min-height:64px;display:flex;gap:8px}
+#feel9 .ftop button{flex:1}#feel9 .ftop button[data-f=menu]{flex:.7}
+#feel9 .fbot{position:absolute;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));height:24vh;min-height:110px;display:flex;gap:8px}
+#feel9 .fbot button{flex:1}#feel9 .fbot button[data-f=pick]{flex:1.2}
+#feel9 .fside{position:absolute;top:calc(13vh + 26px);bottom:calc(24vh + 26px);width:20vw;min-width:72px;max-width:150px}#feel9 .fl{left:8px}#feel9 .fr{right:8px}
+#feel9x{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border:2px solid rgba(255,226,168,.75);border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.5)}
+#feel9x:before,#feel9x:after{content:'';position:absolute;background:rgba(255,226,168,.85)}#feel9x:before{left:50%;top:-12px;bottom:-12px;width:2px;margin-left:-1px}#feel9x:after{top:50%;left:-12px;right:-12px;height:2px;margin-top:-1px}
+@media (orientation:landscape){#feel9 .ftop{height:16vh}#feel9 .fbot{height:26vh}#feel9 .fside{top:calc(16vh + 26px);bottom:calc(26vh + 26px)}}
+body.lbl9 #labels,body.lbl9 #ring,body.lbl9 #tip{visibility:hidden!important}
+body.sbs9 #hud,body.sbs9 #reticle{visibility:hidden}`;
+  document.head.appendChild(st);
+  const act=(f,down,b)=>{
+    if(f==='in'||f==='out'){ const dir=f==='in'?1:-1; if(down){ slew=null; zoomHold=dir; if(state.mode==='sky') state.tFov=clampFov(state.tFov/Math.pow(1.25,dir)); } else zoomHold=0; return; }
+    if(!down) return;
+    if(f==='pick'){ const o=pick(W/2,H/2,true); if(o){ focus(o); buzz9(25); } else toast('Nothing is in the middle of the view. Turn a little and try again.'); }
+    else if(f==='play'){ clk.play=!clk.play; }
+    else if(f==='close'){ selected=null; hideTip(); }
+    else if(f==='re'){ if(GL9.connected){ GL9.recentre(); toast('Recentred: straight ahead is now the middle of the view.'); } else reset(); }
+    else if(f==='sky'){ if(state.mode!=='sky') setMode('sky'); }
+    else if(f==='sol'){ if(state.mode!=='solar') setMode('solar'); }
+    else if(f==='menu'){ const m=document.getElementById('menuBtn'); if(m) m.click(); } };
+  d.addEventListener('pointerdown',e=>{ const b=e.target.closest('button[data-f]'); if(!b) return; e.preventDefault(); e.stopPropagation(); b.classList.add('dn'); buzz9(12); try{ b.setPointerCapture(e.pointerId); }catch(err){} act(b.dataset.f,true,b); });
+  for(const ev of ['pointerup','pointercancel','lostpointercapture']) d.addEventListener(ev,e=>{ const b=e.target.closest&&e.target.closest('button[data-f]'); if(!b||!b.classList.contains('dn')) return; b.classList.remove('dn'); act(b.dataset.f,false,b); });
+  d.addEventListener('click',e=>{ if(e.target.closest('button[data-f]')){ e.preventDefault(); e.stopPropagation(); } }); }
+FEEL9.sync=()=>{ const on=FEEL9.pref||(GL9.connected&&GLS.steer); if(on!==FEEL9.on){ FEEL9.on=on; document.body.classList.toggle('feel9',on); } };
+FEEL9.tick=()=>{ if(!FEEL9.on) return; const p=document.querySelector('#feel9 [data-f=play]'); if(p){ const want=clk.play?'pause':'play'; if(p.dataset.s!==want){ p.dataset.s=want; p.innerHTML=feelIco[want]+'<span>'+(clk.play?'Pause':'Play')+'</span>'; } } };
+{ const _us=updateSky2; updateSky2=function(dt){ const r=_us.apply(this,arguments); FEEL9.sync(); FEEL9.tick(); AR9.tick&&AR9.tick(); return r; }; }
+
+/* ===== Settings: Glasses, headsets and 3D ===== */
+{ const p=$('#panel'), before=$('#tripSec')||$('#moreSec'); if(p){ const d=document.createElement('details'); d.className='sec'; d.id='arSec';
+  d.innerHTML='<summary><svg class="i" viewBox="0 0 24 24"><path d="M2 9h20v6a2 2 0 0 1-2 2h-4l-2-3-2 3H4a2 2 0 0 1-2-2z"/></svg>Glasses, headsets and 3D<svg class="i chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>'+
+  '<div class="body">'+
+  '<div class="arrow"><button id="glConn" class="act">Connect glasses</button><span id="glStat">Not connected</span></div>'+
+  '<p class="arnote" id="glNote">Works in Chrome on Android or a computer, with the glasses plugged in by USB-C. Reads RayNeo GT, GT Max and Air, XREAL Air, Air 2, Air 2 Pro and Air 2 Ultra, and Rokid Air and Max. VITURE and XREAL One cannot be read by a web page. Untested on real glasses so far.</p>'+
+  `<label class="t">Glasses steer the view <input type="checkbox" class="sw" id="tGlSteer"${GLS.steer?' checked':''}></label>`+
+  `<label class="t">Reconnect glasses by themselves <input type="checkbox" class="sw" id="tGlAuto"${GLS.auto?' checked':''}></label>`+
+  '<div class="arrow"><button id="glRe" class="act">Recentre the view</button></div>'+
+  `<label class="t">Big buttons you can press by feel <input type="checkbox" class="sw" id="tFeel9"${FEEL9.pref?' checked':''}></label>`+
+  '<p class="arnote">They come on by themselves while glasses steer the view.</p>'+
+  `<label class="t">Side-by-side 3D picture <input type="checkbox" class="sw" id="tSbs9"></label>`+
+  `<label class="t">Also switch RayNeo glasses into 3D <input type="checkbox" class="sw" id="tSbsRay"${SBS9.rayneo?' checked':''}></label>`+
+  `<label class="t">Names and popups inside the 3D picture <input type="checkbox" class="sw" id="tLbl9"${IL9.pref?' checked':''}></label>`+
+  '<div id="xr9Box"></div></div>';
+  if(before) p.insertBefore(d,before); else p.appendChild(d);
+  const st=document.createElement('style'); st.textContent='#arSec .arrow{display:flex;align-items:center;gap:10px;margin:6px 0;font:500 13px var(--ui);color:#cfdbea}#arSec .arnote{margin:2px 0 8px;font:500 12px/1.4 var(--ui);color:#9fb2c8}#arSec button.act{min-height:40px}#glStat.ok{color:#9fe7a8}';
+  document.head.appendChild(st);
+  const on=(id,f)=>{ const e=document.getElementById(id); if(e) e.addEventListener('change',ev=>f(ev.target.checked)); };
+  on('tGlSteer',v=>{ GLS.steer=v; ar9set('glsteer',v); });
+  on('tGlAuto',v=>{ GLS.auto=v; ar9set('glauto',v); });
+  on('tFeel9',v=>{ FEEL9.pref=v; ar9set('feel',v); FEEL9.sync(); });
+  on('tSbs9',v=>SBS9.set(v));
+  on('tSbsRay',v=>{ SBS9.rayneo=v; ar9set('sbsray',v); });
+  on('tLbl9',v=>{ IL9.pref=v; ar9set('lblin',v); });
+  const conn=document.getElementById('glConn');
+  conn.addEventListener('click',async()=>{
+    if(GL9.connected){ await GL9.disconnect(); toast('Glasses disconnected.'); return; }
+    if(!GL9.supported){ toast('This browser cannot read glasses. Use Chrome on an Android phone or a computer.'); return; }
+    try{ const ok=await GL9.connect(true); if(ok) toast('Glasses connected: '+GL9.name()+'. Hold your head still for a moment, then look around.'); else toast('No glasses were picked.'); }
+    catch(err){ toast(String(err&&err.message||err)); } });
+  document.getElementById('glRe').addEventListener('click',()=>{ if(GL9.connected){ GL9.recentre(); toast('Recentred.'); } else toast('Connect glasses first.'); });
+  GL9.onChange=()=>{ const s=document.getElementById('glStat'); if(s){ s.textContent=GL9.connected?'Connected: '+GL9.name():'Not connected'; s.classList.toggle('ok',GL9.connected); } conn.textContent=GL9.connected?'Disconnect glasses':'Connect glasses'; FEEL9.sync(); };
+  if(!GL9.supported){ conn.disabled=true; document.getElementById('glStat').textContent='This browser cannot read glasses'; }
+} }
+if(GLS.auto) GL9.autoOpen().then(ok=>{ if(ok) toast('Glasses connected: '+GL9.name()+'.'); });
+SKY2.ar9={GL9,GLS,DIR9,IL9,SBS9,FEEL9,AR9};
+
+/* ---------- v10 AR, parts 3 and 4: WebXR headsets (Enter VR / Enter AR) and Android phone AR ----------
+   three r128's renderer.xr does the headset work. While a session runs, the app's two cameras hang from "rigs":
+   the rig carries where the app's camera is (and how big the world is), the headset adds the head's own turn and step.
+   In AR the solar system sits about a metre in front of you like a tabletop model, over the camera picture. */
+const XR9={sup:{vr:false,ar:false}, session:null, mode:'', ref:null, fid:0, rigFid:-1, turn:0, skyYaw:0, arZoom:1, snapArmed:true,
+  rigSky:new THREE.Group(), rigSol:new THREE.Group(), app:{pos:new V3(),quat:new THREE.Quaternion()}, ctrls:[], cc:new THREE.Color(), ca:1,
+  bar:ar9get('xrbar',true)};
+XR9.presenting=()=>!!(renderer.xr&&renderer.xr.isPresenting&&XR9.session);
+XR9.rigSky.name='xrRigSky'; XR9.rigSol.name='xrRigSolar';
+const _xq=new THREE.Quaternion(), _xe=new THREE.Euler(0,0,0,'YXZ'), _xv=new V3(), _xw=new V3(), _xY=new V3(0,1,0);
+const yawOfQ=q=>_xe.setFromQuaternion(q,'YXZ').y;
+function xrTarget(){ const o=fly.anim?fly.anim.o:fly.follow?fly.follow:(selected&&selected.pos?selected:null); return o?objPos(o):null; }
+/* place both rigs once per headset frame, from the pose the app worked out */
+function xrRigs(){
+  if(XR9.rigFid===XR9.fid) return; XR9.rigFid=XR9.fid;
+  XR9.app.pos.copy(fcam.position); XR9.app.quat.copy(fcam.quaternion);
+  const S=XR9.rigSol, K=XR9.rigSky;
+  if(state.mode==='sky'&&XR9.mode!=='ar'){
+    K.quaternion.copy(HQ).multiply(_xq.setFromAxisAngle(_xY,XR9.skyYaw)); K.position.set(0,0,0); K.scale.setScalar(0.001);
+  } else {
+    const yaw=yawOfQ(XR9.app.quat)+XR9.turn; S.quaternion.setFromAxisAngle(_xY,yaw);
+    const T=xrTarget(); let k;
+    if(T){ const ar=XR9.mode==='ar', dm=ar?1.0:4.0, ym=ar?-0.25:0; const d=Math.max(XR9.app.pos.distanceTo(T),1e-9);
+      k=d/dm/(ar?XR9.arZoom:1); _xv.set(0,ym,-dm).applyQuaternion(S.quaternion).multiplyScalar(k); S.position.copy(T).sub(_xv); }
+    else { k=Math.max(nearestSurface(XR9.app.pos)*0.3,1e-9); S.position.copy(XR9.app.pos); }
+    S.scale.setScalar(k);
+    K.quaternion.copy(SKYQ).multiply(S.quaternion); K.position.set(0,0,0); K.scale.setScalar(0.001);
+  }
+  K.updateMatrixWorld(true); S.updateMatrixWorld(true);
+  // controller rays live in whichever rig is drawn
+  const want=state.mode==='sky'&&XR9.mode!=='ar'?K:S; for(const c of XR9.ctrls) if(c.parent!==want) want.add(c);
+}
+{ const _render=renderer.render.bind(renderer);
+  renderer.render=function(sc,cam){
+    if(!XR9.presenting()||(cam!==camera&&cam!==fcam)) return _render(sc,cam);
+    if(cam===camera&&XR9.mode==='ar') return;                // AR: the room is the backdrop, so no stars
+    xrRigs();
+    const n=cam.near, f=cam.far; cam.near=0.05; cam.far=1e9;  // the headset works in metres; both scenes share one depth range
+    if(cam===fcam){ fcam.position.set(0,0,0); fcam.quaternion.identity(); }
+    try{ _render(sc,cam); }
+    finally{ cam.near=n; cam.far=f;
+      if(cam===fcam){ fcam.position.copy(XR9.app.pos); fcam.quaternion.copy(XR9.app.quat); }
+      else camera.position.set(0,0,0); } }; }
+/* the app's own loop runs from the headset while a session is on */
+{ const _frame=frame; frame=function(now){ if(XR9.presenting()&&!XR9.inLoop) return; return _frame.apply(this,arguments); }; }
+function xrLoop(t,xf){ XR9.fid++; XR9.xf=xf; xrInput(); XR9.inLoop=true; try{ frame(t); } finally{ XR9.inLoop=false; } }
+/* thumbsticks: left and right turn in steps, forward and back zoom (or fly closer in the Solar System) */
+function xrInput(){
+  if(!XR9.session) return; let x=0,y=0;
+  for(const s of XR9.session.inputSources){ const g=s.gamepad; if(!g||!g.axes) continue; const ax=g.axes.length>=4?[g.axes[2],g.axes[3]]:[g.axes[0],g.axes[1]];
+    if(Math.abs(ax[0])>Math.abs(x)) x=ax[0]||0; if(Math.abs(ax[1])>Math.abs(y)) y=ax[1]||0; }
+  if(Math.abs(x)>0.7){ if(XR9.snapArmed){ XR9.snapArmed=false; const d=(x>0?-1:1)*Math.PI/6; if(state.mode==='sky'&&XR9.mode!=='ar') XR9.skyYaw+=d; else XR9.turn+=d; buzz9(10); } }
+  else if(Math.abs(x)<0.3) XR9.snapArmed=true;
+  if(Math.abs(y)>0.2){ const dt=1/72; if(XR9.mode==='ar') XR9.arZoom=Math.max(0.02,Math.min(50,XR9.arZoom*Math.exp(-y*dt*1.2))); else if(state.mode==='solar') dolly(Math.exp(y*dt*1.5)); }
+}
+/* pinch, trigger or a tap on the phone screen picks what the ray points at */
+const _xo=new V3(), _xqq=new THREE.Quaternion();
+function xrPick(origin,quat){   // origin and turn in the headset's space (metres)
+  let o=null; const hid=[];   // page names were placed for the flat view, so they must not catch the ray
+  for(const L of [...labels,...slabels]) if(L.shown){ L.shown=false; hid.push(L); }
+  try{
+  if(state.mode==='sky'&&XR9.mode!=='ar'){ const K=XR9.rigSky, p=camera.parent; if(p) p.remove(camera);
+    camera.position.set(0,0,0); camera.quaternion.copy(K.quaternion).multiply(quat); camera.updateMatrixWorld(true);
+    try{ o=pick(W/2,H/2,true); } finally{ camera.position.set(0,0,0); if(p) p.add(camera); } }
+  else { const S=XR9.rigSol, p=fcam.parent, sp=XR9.app.pos.clone(), sq=XR9.app.quat.clone(); if(p) p.remove(fcam);
+    fcam.position.copy(origin).applyMatrix4(S.matrixWorld); fcam.quaternion.copy(S.quaternion).multiply(quat); fcam.updateMatrixWorld(true);
+    try{ o=pick(W/2,H/2,true); } finally{ fcam.position.copy(sp); fcam.quaternion.copy(sq); fcam.updateMatrixWorld(true); if(p) p.add(fcam); } }
+  } finally{ for(const L of hid) L.shown=true; }
+  if(o){ focus(o); if(state.mode==='sky') slew=null; buzz9(20); }
+  return o; }
+function xrSelect(ev){
+  try{ const pose=ev.frame&&ev.frame.getPose(ev.inputSource.targetRaySpace,XR9.ref); if(!pose) return;
+    const p=pose.transform.position, q=pose.transform.orientation; xrPick(_xo.set(p.x,p.y,p.z),_xqq.set(q.x,q.y,q.z,q.w)); }catch(e){ console.error(e); } }
+function xrSqueeze(){ selected=null; hideTip(); }
+function xrRay(i){ const c=renderer.xr.getController(i);
+  const g=new THREE.BufferGeometry().setFromPoints([new V3(0,0,0),new V3(0,0,-4)]);
+  const l=new THREE.Line(g,new THREE.LineBasicMaterial({color:0x8fd3ff,transparent:true,opacity:0.7,depthTest:false})); l.renderOrder=998; c.add(l); return c; }
+/* ----- start and stop ----- */
+async function xrStart(mode){
+  if(XR9.session){ XR9.session.end(); return; }
+  if(!navigator.xr){ toast('This browser has no VR or AR mode.'); return; }
+  const ov=document.getElementById('xrOv');
+  const init=mode==='ar'?{requiredFeatures:['local'],optionalFeatures:['dom-overlay'],domOverlay:{root:ov}}:{optionalFeatures:['local','local-floor','hand-tracking']};
+  let s; try{ s=await navigator.xr.requestSession(mode==='ar'?'immersive-ar':'immersive-vr',init); }
+  catch(err){ toast((mode==='ar'?'AR':'VR')+' could not start here: '+(err&&err.message||err)); return; }
+  XR9.session=s; XR9.mode=mode; XR9.turn=0; XR9.arZoom=1; XR9.skyYaw=state.yaw;
+  if(typeof phone!=='undefined'&&phone.on) phoneStop();
+  if(mode==='ar'&&state.mode!=='solar') setMode('solar');
+  renderer.getClearColor(XR9.cc); XR9.ca=renderer.getClearAlpha(); if(mode==='ar') renderer.setClearColor(0x000000,0);
+  renderer.xr.enabled=true; renderer.xr.setReferenceSpaceType('local');
+  scene.add(XR9.rigSky); XR9.rigSky.add(camera); solar.add(XR9.rigSol); XR9.rigSol.add(fcam);
+  if(!XR9.ctrls.length) XR9.ctrls=[xrRay(0),xrRay(1)];
+  s.addEventListener('select',xrSelect); s.addEventListener('squeeze',xrSqueeze); s.addEventListener('end',xrEnd);
+  try{ await renderer.xr.setSession(s); }catch(err){ toast('The headset session could not start: '+(err&&err.message||err)); try{ s.end(); }catch(e){} xrEnd(); return; }
+  XR9.ref=renderer.xr.getReferenceSpace();
+  document.body.classList.add('xr9'); document.body.classList.toggle('xr9ar',mode==='ar');
+  renderer.setAnimationLoop(xrLoop); xrButtons();
+  toast(mode==='ar'?'Tap a planet to pick it. Use Bigger and Smaller to size the model.':'Pinch or pull the trigger to pick what you point at. Flick the stick to turn.'); }
+function xrEnd(){
+  if(!XR9.session&&!XR9.mode) return;
+  XR9.session=null; XR9.mode=''; renderer.setAnimationLoop(null); renderer.xr.enabled=false;
+  XR9.rigSky.remove(camera); XR9.rigSol.remove(fcam); scene.remove(XR9.rigSky); solar.remove(XR9.rigSol);
+  for(const c of XR9.ctrls) if(c.parent) c.parent.remove(c);
+  camera.position.set(0,0,0); camera.updateMatrixWorld(true); fcam.updateMatrixWorld(true);
+  renderer.setClearColor(XR9.cc,XR9.ca); resize();
+  document.body.classList.remove('xr9','xr9ar'); xrButtons(); requestAnimationFrame(frame); }
+/* ----- buttons: Settings, the bottom bar, and the phone AR overlay ----- */
+{ const ov=document.createElement('div'); ov.id='xrOv';
+  ov.innerHTML='<button data-x="exit">Exit AR</button><button data-x="small">Smaller</button><button data-x="big">Bigger</button><button data-x="play">Play</button><button data-x="close">Close</button><div class="xrHint">Tap a planet to pick it</div><div id="xrPop"></div>';
+  document.body.appendChild(ov);
+  ov.addEventListener('beforexrselect',e=>{ if(e.target.closest('button')) e.preventDefault(); });
+  ov.addEventListener('click',e=>{ const b=e.target.closest('button[data-x]'); if(!b) return; const x=b.dataset.x; buzz9(12);
+    if(x==='exit'&&XR9.session) XR9.session.end(); else if(x==='small') XR9.arZoom=Math.max(0.02,XR9.arZoom/1.5); else if(x==='big') XR9.arZoom=Math.min(50,XR9.arZoom*1.5);
+    else if(x==='play') clk.play=!clk.play; else if(x==='close'){ selected=null; hideTip(); } });
+  const st=document.createElement('style'); st.textContent=`#xrOv{display:none;position:fixed;inset:0;pointer-events:none;z-index:60}
+body.xr9ar #xrOv{display:block}#xrOv button{pointer-events:auto;position:absolute;min-width:96px;min-height:64px;border-radius:16px;border:2px solid rgba(143,211,255,.55);background:rgba(4,10,20,.55);color:#e8f2ff;font:600 16px var(--ui,system-ui);touch-action:manipulation}
+#xrOv [data-x=exit]{top:calc(12px + env(safe-area-inset-top,0px));left:12px}#xrOv [data-x=close]{top:calc(12px + env(safe-area-inset-top,0px));right:12px}
+#xrOv [data-x=small]{bottom:calc(16px + env(safe-area-inset-bottom,0px));left:12px}#xrOv [data-x=big]{bottom:calc(16px + env(safe-area-inset-bottom,0px));right:12px}
+#xrOv [data-x=play]{bottom:calc(16px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%)}
+#xrOv .xrHint{position:absolute;top:calc(24px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);font:500 13px var(--ui,system-ui);color:#cfdbea;background:rgba(4,10,20,.45);padding:6px 10px;border-radius:10px}
+#xrPop{position:absolute;left:12px;right:12px;bottom:calc(96px + env(safe-area-inset-bottom,0px));max-height:30vh;overflow:auto;font:500 14px/1.4 var(--ui,system-ui);color:#e8f2ff;background:rgba(4,10,20,.6);border-radius:12px;padding:10px 12px;display:none}
+#xrPop.on{display:block}#xrPop b{color:#ffe2a8;font-size:16px}
+.zb.xrb{font:700 15px var(--ui,system-ui);letter-spacing:.02em}`;
+  document.head.appendChild(st); }
+/* phone AR: the overlay shows the picked object's popup as page text (the 3D names still draw in the picture) */
+{ let t=0; AR9.tick=()=>{ if(!XR9.session||XR9.mode!=='ar') return; const now=performance.now(); if(now-t<400) return; t=now;
+    const p=document.getElementById('xrPop'); if(!p) return; if(!selected){ p.classList.remove('on'); return; }
+    const tb=document.getElementById('tipBody'); const lines=(tb&&tb.innerText||'').split('\n').map(s=>s.trim()).filter(Boolean).slice(0,6);
+    const html='<b>'+esc9(selected.name||lines[0]||'')+'</b><br>'+lines.slice(selected.name&&lines[0]&&lines[0].startsWith(selected.name.slice(0,8))?1:0).map(esc9).join('<br>');
+    if(p.dataset.h!==html){ p.dataset.h=html; p.innerHTML=html; } p.classList.add('on'); }; }
+const esc9=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function xrButtons(){
+  const box=document.getElementById('xr9Box'); if(box){
+    const any=XR9.sup.vr||XR9.sup.ar;
+    box.innerHTML=any?((XR9.sup.vr?`<div class="arrow"><button class="act" id="xrVRs">${XR9.mode==='vr'?'Exit VR':'Enter VR'}</button><span>Headsets: Quest, Galaxy XR, Vision Pro, Steam Frame and others</span></div>`:'')+
+      (XR9.sup.ar?`<div class="arrow"><button class="act" id="xrARs">${XR9.mode==='ar'?'Exit AR':'Enter AR'}</button><span>${coarse?'The Solar System over your camera picture':'The Solar System as a model in your room'}</span></div>`:'')+
+      `<label class="t">Show VR and AR buttons on the bottom bar <input type="checkbox" class="sw" id="tXrBar"${XR9.bar?' checked':''}></label>`)
+      :`<p class="arnote">${navigator.xr?'This device has no VR or AR mode the browser can use.':'This browser has no VR or AR mode.'} Quest, Galaxy XR, Android XR glasses and Chrome on most Android phones do. iPhone keeps the point-your-phone view.</p>`;
+    const v=document.getElementById('xrVRs'), a=document.getElementById('xrARs'), b=document.getElementById('tXrBar');
+    if(v) v.addEventListener('click',()=>xrStart('vr')); if(a) a.addEventListener('click',()=>xrStart('ar'));
+    if(b) b.addEventListener('change',e=>{ XR9.bar=e.target.checked; ar9set('xrbar',XR9.bar); xrButtons(); }); }
+  const m=document.getElementById('modes');
+  for(const k of ['vr','ar']){ let el=document.getElementById('xrb'+k); const show=XR9.sup[k]&&XR9.bar&&!!m;
+    if(show&&!el){ el=document.createElement('button'); el.id='xrb'+k; el.className='zb xrb'; el.textContent=k.toUpperCase(); el.setAttribute('aria-label',k==='vr'?'Enter VR in a headset':'Enter AR: the Solar System in your room');
+      el.addEventListener('click',()=>xrStart(k)); m.appendChild(el); }
+    if(el) el.hidden=!show; } }
+XR9.check=async()=>{ if(!navigator.xr||!navigator.xr.isSessionSupported) { xrButtons(); return; }
+  try{ XR9.sup.vr=!!(await navigator.xr.isSessionSupported('immersive-vr')); }catch(e){ XR9.sup.vr=false; }
+  try{ XR9.sup.ar=!!(await navigator.xr.isSessionSupported('immersive-ar')); }catch(e){ XR9.sup.ar=false; }
+  xrButtons(); };
+if(navigator.xr&&navigator.xr.addEventListener) navigator.xr.addEventListener('devicechange',()=>XR9.check());
+XR9.check();
+Object.assign(XR9,{start:xrStart,end:xrEnd,pick:xrPick,rigs:xrRigs,loop:xrLoop});
+SKY2.ar9.XR9=XR9;
+
 requestAnimationFrame(frame);
 window.__explorer={solar,renderer,clk,spots,spotBy,setGallery:o=>setGallery(o),renderGallery:()=>renderGallery(),setTab:t=>setTab(t),state,stars,cons,dsos,bodies,comets,crafts,eventsAll,focus,camera,fcam,fly,clk,setMode,updateEphemeris,planetEcl,Tof,cometEcl,craftEcl,flyTo,regionList,rg,kuiper,oortPts,dolly,launches,launchById,updateLaunches,gcatCount,lFlash,lPath,lHeads,gFlash,satSet,satGet,updateSats,pickSat,satDisp,getSatPts:()=>satPts,satScene,satLine,satActive:()=>satActive,mdl,JWST,updateModels,MODELS,flares,flareById,updateFlares,getSel:()=>selected,getSizes:()=>osz,getLayout:()=>layout,dashLines,pick,bodyMarks,starPts,sky2:()=>SKY2};   // handy for debugging in the console
 }

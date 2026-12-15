@@ -24137,7 +24137,7 @@ let playTok=0;
 function playAfter(ms){ const tok=++playTok; setTimeout(()=>{ if(tok===playTok) clk.play=true; },ms); }
 
 /* ---------- one points cloud in the sky view for the guide markers: rings, shower radiants and the space station ---------- */
-const GMAX=600;
+const GMAX=1200;
 const gPts=(()=>{ const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(GMAX*3),3));
   g.setAttribute('color',new THREE.BufferAttribute(new Float32Array(GMAX*3),3));
@@ -27522,6 +27522,579 @@ if(navigator.xr&&navigator.xr.addEventListener) navigator.xr.addEventListener('d
 XR9.check();
 Object.assign(XR9,{start:xrStart,end:xrEnd,pick:xrPick,rigs:xrRigs,loop:xrLoop});
 SKY2.ar9.XR9=XR9;
+
+/* ---------- v11 ground map: a detailed map of the ground under you, below the horizon in the sky view ----------
+   Sources are US federal works with no copyright: USGS The National Map (tiles and map images, no key),
+   Census TIGER roads (inside the USGS transportation service), FEMA/ORNL USA Structures (building outlines and
+   street addresses), and the Census Geocoder for turning an address into a spot. Each kind of map is its own switch. */
+const MAP9={K:'ue-map9', on:false, half:1500, eye:120, cv:null, tex:null, mesh:null, key:'', busy:0, tok:0, err:{}, lat:NaN, lon:NaN, t:0, bld:null};
+const MAP9L=[
+  {id:'img',  name:'Aerial photo',                          t:'tile', svc:'USGSImageryOnly',      def:true},
+  {id:'rel',  name:'Shape of the land (shaded relief)',     t:'tile', svc:'USGSShadedReliefOnly', def:false, over:0.55},
+  {id:'topo', name:'Topo map (everything in one)',          t:'tile', svc:'USGSTopo',             def:false},
+  {id:'water',name:'Rivers, lakes and streams',             t:'tile', svc:'USGSHydroCached',      def:false},
+  {id:'cont', name:'Contour lines',                         t:'exp',  svc:'contours',       layers:'show:0,9,14,19', def:false},
+  {id:'road', name:'Streets and roads',                     t:'exp',  svc:'transportation', layers:'show:7,26', def:true},
+  {id:'rname',name:'Street names',                          t:'exp',  svc:'transportation', layers:'show:1,14', def:true},
+  {id:'bld',  name:'Buildings',                             t:'bld',  def:true},
+  {id:'addr', name:'House addresses (on a small map)',      t:'addr', def:false},
+  {id:'lmk',  name:'Landmarks: schools, hospitals, fire stations', t:'exp', svc:'structures', layers:'show:0,35', def:false},
+  {id:'bnd',  name:'Town and county lines',                 t:'exp',  svc:'govunits',       layers:'', def:false},
+  {id:'names',name:'Place names',                           t:'exp',  svc:'geonames',       layers:'', def:false}];
+const MAP9_BASE='https://basemap.nationalmap.gov/arcgis/rest/services/', MAP9_CARTO='https://carto.nationalmap.gov/arcgis/rest/services/';
+const MAP9_BLD='https://services2.arcgis.com/FiaPA4ga0iQKduv3/ArcGIS/rest/services/USA_Structures_View/FeatureServer/0/query';
+const MAP9_GEO='https://geocoding.geo.census.gov/geocoder/locations/onelineaddress';
+(()=>{ try{ const s=JSON.parse(localStorage.getItem(MAP9.K)||'null'); if(s){ MAP9.on=!!s.on; MAP9.exact=!!s.exact; if(s.half) MAP9.half=s.half; if(s.eye) MAP9.eye=s.eye; for(const L of MAP9L) if(s.l&&L.id in s.l) L.on=!!s.l[L.id]; } }catch(e){}
+  for(const L of MAP9L) if(L.on===undefined) L.on=L.def; })();
+const map9Save=()=>{ try{ localStorage.setItem(MAP9.K,JSON.stringify({on:MAP9.on,exact:!!MAP9.exact,half:MAP9.half,eye:MAP9.eye,l:Object.fromEntries(MAP9L.map(L=>[L.id,L.on]))})); }catch(e){} };
+const MR=6378137, MO=20037508.342789;
+const merc=(lat,lon)=>[MR*lon*D2R, MR*Math.log(Math.tan(Math.PI/4+Math.max(-85,Math.min(85,lat))*D2R/2))];
+/* the ground: a square of real metres under you, east to the right and north at the top of the picture */
+{ const N=coarse?1536:2048; const c=document.createElement('canvas'); c.width=c.height=N; MAP9.cv=c; MAP9.N=N;
+  const tex=new THREE.CanvasTexture(c); { const cap=renderer.capabilities; tex.anisotropy=cap&&typeof cap.getMaxAnisotropy==='function'?Math.min(8,cap.getMaxAnisotropy()):1; } MAP9.tex=tex;
+  const g=new THREE.PlaneGeometry(2,2,1,1); g.rotateX(-Math.PI/2);
+  const m=new THREE.MeshBasicMaterial({map:tex,transparent:true,depthTest:false,depthWrite:false,side:THREE.DoubleSide});
+  const mesh=new THREE.Mesh(g,m); mesh.renderOrder=9.5; mesh.frustumCulled=false; mesh.visible=false; scene.add(mesh); MAP9.mesh=mesh; }
+function map9Scale(){ const u=780/MAP9.half; MAP9.mesh.scale.set(MAP9.half*u,1,MAP9.half*u); MAP9.mesh.position.set(0,0,0); MAP9.drop=Math.max(1.5,MAP9.eye*u); }
+function map9Box(){ const [mx,my]=merc(MAP9.lat,MAP9.lon), k=MAP9.half/Math.cos(MAP9.lat*D2R); return {mx,my,x0:mx-k,x1:mx+k,y0:my-k,y1:my+k,k}; }
+const loadImg9=(url)=>new Promise((res,rej)=>{ const im=new Image(); im.crossOrigin='anonymous'; im.decoding='async'; im.onload=()=>res(im); im.onerror=()=>rej(new Error('load')); im.src=url; });
+/* one tiled service drawn into a canvas the size of the map; a missing tile falls back to a larger one from the level above */
+async function map9Tiles(L,B,N,tok){
+  const c=document.createElement('canvas'); c.width=c.height=N; const g=c.getContext('2d');
+  const span=B.x1-B.x0; let z=Math.floor(Math.log2(2*MO*N/(256*span))); z=Math.max(3,Math.min(16,z));
+  const tm=2*MO/Math.pow(2,z), tx0=Math.floor((B.x0+MO)/tm), tx1=Math.floor((B.x1+MO)/tm), ty0=Math.floor((MO-B.y1)/tm), ty1=Math.floor((MO-B.y0)/tm);
+  const px=N/span, jobs=[]; let ok=0, bad=0;
+  const put=(im,sx,sy,sw,x,y)=>{ const X=(x*tm-MO-B.x0)*px, Y=(B.y1-(MO-y*tm))*px, S=tm*px; g.drawImage(im,sx,sy,sw,sw,X,Y,S+0.6,S+0.6); };
+  for(let y=ty0;y<=ty1;y++) for(let x=tx0;x<=tx1;x++) jobs.push((async()=>{
+    for(let up=0;up<=3;up++){ const zz=z-up, f=1<<up, X=x>>up, Y=y>>up, sw=256/f, sx=(x-X*f)*sw, sy=(y-Y*f)*sw;
+      try{ const im=await loadImg9(MAP9_BASE+L.svc+'/MapServer/tile/'+zz+'/'+Y+'/'+X); if(tok!==MAP9.tok) return; put(im,sx,sy,sw,x,y); ok++; return; }catch(e){} }
+    bad++; })());
+  await Promise.all(jobs); return ok?c:null; }
+/* one map-image service, asked for exactly this square, with see-through gaps */
+async function map9Export(L,B,N){
+  const size=Math.min(N,2048), q='bbox='+[B.x0,B.y0,B.x1,B.y1].map(v=>v.toFixed(2)).join(',')+'&bboxSR=102100&imageSR=102100&size='+size+','+size+'&dpi=96&format=png32&transparent=true'+(L.layers?'&layers='+encodeURIComponent(L.layers):'')+'&f=image';
+  try{ return await loadImg9(MAP9_CARTO+L.svc+'/MapServer/export?'+q); }catch(e){ return null; } }
+/* building outlines (and their street addresses) from FEMA's USA Structures */
+function map9Buildings(B){
+  const key=[MAP9.lat.toFixed(5),MAP9.lon.toFixed(5),MAP9.half].join(','); if(MAP9.bldP&&MAP9.bldK===key) return MAP9.bldP;
+  MAP9.bldK=key; MAP9.bldP=map9BldGet(key); MAP9.bldP.then(d=>{ if(!d&&MAP9.bldK===key) MAP9.bldK=''; }); return MAP9.bldP; }
+async function map9BldGet(key){
+  const dLat=MAP9.half/111320, dLon=MAP9.half/(111320*Math.cos(MAP9.lat*D2R)), feats=[];
+  const env=[MAP9.lon-dLon,MAP9.lat-dLat,MAP9.lon+dLon,MAP9.lat+dLat].map(v=>v.toFixed(6)).join(',');
+  try{ for(let off=0;off<8000;off+=2000){
+      const u=MAP9_BLD+'?where=1%3D1&geometry='+env+'&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=PROP_ADDR&returnGeometry=true&outSR=4326&geometryPrecision=6&resultOffset='+off+'&resultRecordCount=2000&f=geojson';
+      const r=await fetch(u); if(!r.ok) break; const j=await r.json(); const f=j&&j.features||[]; feats.push(...f); if(f.length<2000) break; }
+  }catch(e){ return null; }
+  return {key,feats}; }
+function map9DrawBld(g,B,N,data,addr){
+  const px=N/(B.x1-B.x0), P=(lon,lat)=>{ const [x,y]=merc(lat,lon); return [(x-B.x0)*px,(B.y1-y)*px]; };
+  g.save(); g.lineWidth=Math.max(1,N/1400); g.strokeStyle='rgba(255,225,170,0.95)'; g.fillStyle='rgba(255,200,120,0.38)';
+  const labels=[];
+  for(const f of data.feats){ const geo=f.geometry; if(!geo) continue; const polys=geo.type==='Polygon'?[geo.coordinates]:geo.type==='MultiPolygon'?geo.coordinates:[];
+    for(const poly of polys){ g.beginPath(); for(const ring of poly){ ring.forEach(([lo,la],i)=>{ const [x,y]=P(lo,la); i?g.lineTo(x,y):g.moveTo(x,y); }); g.closePath(); } g.fill('evenodd'); g.stroke(); }
+    if(addr&&f.properties&&f.properties.PROP_ADDR&&polys[0]){ let sx=0,sy=0; const r=polys[0][0]; for(const [lo,la] of r){ const [x,y]=P(lo,la); sx+=x; sy+=y; } labels.push([sx/r.length,sy/r.length,String(f.properties.PROP_ADDR)]); } }
+  if(addr&&labels.length){ const fs=Math.max(10,Math.round(N/150)); g.font=`600 ${fs}px system-ui,sans-serif`; g.textAlign='center'; g.textBaseline='middle'; g.lineWidth=3; g.strokeStyle='rgba(0,0,0,0.75)'; g.fillStyle='#fff6e0';
+    const used=[]; for(const [x,y,t] of labels){ const w=g.measureText(t).width; if(used.some(([ux,uy,uw])=>Math.abs(ux-x)<(uw+w)/2+4&&Math.abs(uy-y)<fs+2)) continue; used.push([x,y,w]); g.strokeText(t,x,y); g.fillText(t,x,y); } }
+  g.restore(); }
+/* put every switched-on map together, bottom to top, then mark your spot and fade the edge into the ground */
+async function map9Build(){
+  const tok=++MAP9.tok, N=MAP9.N, B=map9Box(), out=MAP9.cv.getContext('2d'); MAP9.busy++; map9Status('Loading the map…');
+  const parts=await Promise.all(MAP9L.map(async L=>{ if(!L.on) return null;
+    if(L.t==='tile') return map9Tiles(L,B,N,tok); if(L.t==='exp') return map9Export(L,B,N);
+    if(L.t==='bld'||L.t==='addr'){ const d=await map9Buildings(B); return d?{bld:d}:null; } return null; }));
+  MAP9.busy--; if(tok!==MAP9.tok) return;
+  out.clearRect(0,0,N,N); let any=false, base=false; MAP9.err={};
+  MAP9L.forEach((L,i)=>{ if(!L.on) return; const p=parts[i]; if(!p){ MAP9.err[L.id]=true; return; } any=true;
+    if(p.bld){ if(L.t==='bld') map9DrawBld(out,B,N,p.bld,false); else if(MAP9.half<=900) map9DrawBld(out,B,N,{feats:p.bld.feats.filter(f=>f.properties&&f.properties.PROP_ADDR)},true); return; }
+    out.globalAlpha=L.over&&base?L.over:1; out.drawImage(p,0,0,N,N); out.globalAlpha=1; if(L.t==='tile'&&!L.over) base=true; });
+  // your spot
+  const c=N/2, r=Math.max(7,N/180); out.save(); out.fillStyle='#ff5a4f'; out.strokeStyle='#fff'; out.lineWidth=r/2.5; out.beginPath(); out.arc(c,c,r,0,Math.PI*2); out.fill(); out.stroke();
+  out.strokeStyle='rgba(255,90,79,0.8)'; out.lineWidth=r/3; out.beginPath(); out.arc(c,c,r*2.6,0,Math.PI*2); out.stroke(); out.restore();
+  // soft round edge so the map melts into the ground
+  out.save(); out.globalCompositeOperation='destination-in'; const gr=out.createRadialGradient(c,c,N*0.36,c,c,N*0.5); gr.addColorStop(0,'rgba(0,0,0,1)'); gr.addColorStop(1,'rgba(0,0,0,0)'); out.fillStyle=gr; out.fillRect(0,0,N,N); out.restore();
+  MAP9.tex.needsUpdate=true; MAP9.ready=any;
+  const bad=MAP9L.filter(L=>MAP9.err[L.id]).map(L=>L.name);
+  if(!any) await new Promise(r=>setTimeout(r,60)); if(tok!==MAP9.tok) return;
+  map9Status(!any?(map9Blocked()?MAP9_PREV:'The map could not load here. The map sites may be offline, or this page may not be allowed to reach them.'):bad.length?'Not loaded: '+bad.join(', ')+'.':'Map loaded around '+placeTxt()+'.'); map9Credit(); }
+function map9Status(t){ const s=document.getElementById('map9Stat'); if(s) s.textContent=t; MAP9.msg=t; }
+/* the Claude preview page blocks every outside picture and lookup, so say so plainly instead of showing nothing */
+const MAP9_PREV='This preview page blocks pictures and lookups from other websites, so the ground map, address lookup and device location cannot work here. They are built to work on the live site.';
+const map9Blocked=()=>!!MAP9.csp||/claudeusercontent\.com$|claude\.ai$|claude\.site$/.test(location.hostname||'');
+document.addEventListener('securitypolicyviolation',e=>{ if(/nationalmap\.gov|arcgis\.com|census\.gov/.test(String(e.blockedURI||''))) MAP9.csp=true; });
+function map9Credit(){ const on=MAP9L.filter(L=>L.on), c=[];
+  if(on.some(L=>L.t==='tile'||L.t==='exp')) c.push('USGS The National Map');
+  if(on.some(L=>L.svc==='transportation'||L.svc==='USGSTopo')) c.push('U.S. Census Bureau TIGER/Line');
+  if(on.some(L=>L.t==='bld'||L.t==='addr')) c.push('FEMA and ORNL USA Structures');
+  if(MAP9.geo) c.push('U.S. Census Geocoder');
+  const t=c.length?'Map: '+c.join(' · '):''; const el=document.getElementById('map9Cr'); if(el){ const w=MAP9.on&&!MAP9.ready&&MAP9.msg&&!MAP9.busy&&/could not|cannot|blocks/.test(MAP9.msg); el.classList.toggle('warn',!!w); } if(el) el.textContent=MAP9.on&&!MAP9.ready&&MAP9.msg&&!MAP9.busy&&/could not|cannot|blocks/.test(MAP9.msg)?'Ground map: '+(map9Blocked()?'this preview page blocks outside maps. It is built for the live site.':'the map sites could not be reached.'):t; const s=document.getElementById('map9Src'); if(s) s.textContent=t; }
+function map9Want(){ return MAP9.on&&state.mode==='sky'&&state.hz; }
+/* each frame: keep the map under you, level with the horizon, dimmed at night */
+{ const _us=updateSky2; updateSky2=function(dt){ const r=_us.apply(this,arguments);
+    const show=map9Want()&&MAP9.ready; MAP9.mesh.visible=show; document.body.classList.toggle('map9',map9Want());
+    if(map9Want()){
+      if(!(Math.abs(obs.lat-MAP9.lat)<=1e-7&&Math.abs(obs.lon-MAP9.lon)<=1e-7)){ MAP9.lat=obs.lat; MAP9.lon=obs.lon; map9Kick(); }
+      if(show){ map9Scale(); MAP9.mesh.quaternion.copy(HQ); MAP9.mesh.position.set(0,-MAP9.drop,0).applyQuaternion(HQ);
+        const day=groundMat.uniforms.uDay.value; MAP9.mesh.material.color.setScalar(0.32+0.68*day); } }
+    return r; }; }
+let map9T=0; function map9Kick(){ clearTimeout(map9T); map9T=setTimeout(()=>{ map9Build().catch(e=>{ map9Status('The map could not load: '+(e&&e.message||e)); }); },350); }
+/* an exact address, found with the Census Geocoder (it answers by JSONP, since it does not allow other sites to fetch it) */
+function map9Geocode(q){ return new Promise((res,rej)=>{ const cb='__map9g'+Date.now(); const s=document.createElement('script'); let done=false;
+  window[cb]=j=>{ done=true; delete window[cb]; s.remove(); res(j); };
+  s.onerror=()=>{ if(!done){ delete window[cb]; s.remove(); rej(new Error(map9Blocked()?MAP9_PREV:'The address lookup could not be reached.')); } };
+  setTimeout(()=>{ if(!done){ delete window[cb]; s.remove(); rej(new Error('The address lookup took too long.')); } },15000);
+  s.src=MAP9_GEO+'?address='+encodeURIComponent(q)+'&benchmark=Public_AR_Current&format=jsonp&callback='+cb; document.head.appendChild(s); }); }
+/* "35.9851, -96.767", "35.9851 N 96.767 W", or degrees, minutes and seconds */
+function map9ParseLL(q){
+  const t=q.trim().replace(/[°º]/g,' ').replace(/[′']/g,' ').replace(/[″"]/g,' ');
+  const m=t.match(/^\s*([-+]?\d+(?:\.\d+)?)(?:\s+(\d+(?:\.\d+)?))?(?:\s+(\d+(?:\.\d+)?))?\s*([NSns])?\s*[,;\s]\s*([-+]?\d+(?:\.\d+)?)(?:\s+(\d+(?:\.\d+)?))?(?:\s+(\d+(?:\.\d+)?))?\s*([EWew])?\s*$/);
+  if(!m) return null;
+  const dms=(d,mi,se,h,neg)=>{ let v=Math.abs(+d)+(+mi||0)/60+(+se||0)/3600; if(String(d).trim().startsWith('-')||(h&&/[SWsw]/.test(h))) v=-v; return v; };
+  const lat=dms(m[1],m[2],m[3],m[4]), lon=dms(m[5],m[6],m[7],m[8]);
+  if(!(Math.abs(lat)<=90&&Math.abs(lon)<=180)) return null; return [lat,lon]; }
+/* ----- Settings: Ground map, one switch per kind of map ----- */
+{ const p=$('#panel'), before=$('#arSec')||$('#tripSec')||$('#moreSec'); if(p){ const d=document.createElement('details'); d.className='sec'; d.id='map9Sec';
+  d.innerHTML='<summary><svg class="i" viewBox="0 0 24 24"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/></svg>Ground map<svg class="i chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>'+
+  '<div class="body">'+
+  `<label class="t">Show a map of the ground under you <input type="checkbox" class="sw" id="tMap9"${MAP9.on?' checked':''}></label>`+
+  '<p class="arnote">Below the horizon in the sky view, centred on your place. US only. Look down to see it.</p><button id="map9Down" class="act">Look down at the map</button>'+
+  `<label class="t">Exact location (address or coordinates) <input type="checkbox" class="sw" id="tMap9X"${MAP9.exact?' checked':''}></label>`+
+  `<div id="map9XBox"${MAP9.exact?'':' hidden'}><div class="m9q"><input id="map9Addr" type="text" placeholder="100 Main St, Cushing, OK  or  35.9851, -96.7670" autocomplete="street-address"><button id="map9Go" class="act">Go</button></div>`+
+  '<p class="arnote">A US street address, or latitude and longitude in degrees (north and east are plus). The place search above still works as before.</p>'+
+  '<button id="map9Dev" class="act">Use my device\'s location</button>'+
+  '<div id="map9Ask" hidden><p class="arnote">Use this device\'s location to centre the map? Your browser will ask too. It is used for this visit only and is not saved. The map sites only see which map area is asked for.</p><div class="m9q"><button id="map9Yes" class="act">Yes</button><button id="map9No" class="act">No</button></div></div></div>'+
+  MAP9L.map(L=>`<label class="t">${L.name} <input type="checkbox" class="sw" data-m9="${L.id}"${L.on?' checked':''}></label>`).join('')+
+  `<label class="t m9r">Map size <input type="range" id="map9Size" min="200" max="10000" step="100" value="${MAP9.half}"><span id="map9SizeV"></span></label>`+
+  `<label class="t m9r">Look from this high <input type="range" id="map9Eye" min="2" max="2000" step="1" value="${MAP9.eye}"><span id="map9EyeV"></span></label>`+
+  '<p class="arnote" id="map9Stat">Off</p><p class="arnote" id="map9Src"></p></div>';
+  if(before) p.insertBefore(d,before); else p.appendChild(d);
+  const cr=document.createElement('div'); cr.id='map9Cr'; document.body.appendChild(cr);
+  const st=document.createElement('style'); st.textContent=`#map9Sec .arnote{margin:2px 0 8px;font:500 12px/1.4 var(--ui);color:#9fb2c8}#map9Sec button.act{min-height:40px}#map9Sec .m9q{display:flex;gap:8px;margin:6px 0}#map9Sec .m9q input{flex:1;min-width:0;padding:8px 10px;border-radius:8px;border:1px solid rgba(143,211,255,.3);background:rgba(4,10,20,.8);color:#fff;font:500 13px var(--ui)}
+#map9Sec .m9r{display:flex;align-items:center;gap:8px;flex-wrap:wrap}#map9Sec .m9r input{flex:1;min-width:120px}#map9Sec .m9r span{font:600 12px var(--ui);color:#ffe2a8;min-width:54px;text-align:right}
+#map9Cr{position:fixed;left:50%;transform:translateX(-50%);bottom:0;z-index:5;pointer-events:none;font:500 10px var(--ui,system-ui);color:rgba(220,232,246,.75);text-shadow:0 1px 2px #000;white-space:nowrap;display:none;padding:0 6px 1px}
+body.map9 #map9Cr{display:block} #map9Cr.warn{font:600 13px var(--ui,system-ui);color:#ffd27a;white-space:normal;max-width:min(420px,70vw);background:rgba(8,14,24,.7);border-radius:6px;padding:4px 8px}`;
+  document.head.appendChild(st);
+  const ft=m=>m>=1000?(m/1000).toFixed(m>=10000?0:1)+' km':Math.round(m)+' m';
+  const lab=()=>{ document.getElementById('map9SizeV').textContent=ft(MAP9.half*2)+' across'; document.getElementById('map9EyeV').textContent=ft(MAP9.eye); };
+  lab();
+  document.getElementById('tMap9').addEventListener('change',e=>{ MAP9.on=e.target.checked; map9Save(); if(MAP9.on){ MAP9.lat=NaN; if(state.mode!=='sky') setMode('sky'); if(!state.hz){ const h=$('#tHz'); if(h){ h.checked=true; h.dispatchEvent(new Event('change')); } } toast('Look down below the horizon to see the map.'); } else map9Status('Off'); });
+  d.addEventListener('change',e=>{ const id=e.target.dataset&&e.target.dataset.m9; if(!id) return; const L=MAP9L.find(x=>x.id===id); L.on=e.target.checked; map9Save(); if(MAP9.on) map9Kick(); });
+  const sz=document.getElementById('map9Size'), ey=document.getElementById('map9Eye');
+  sz.addEventListener('input',()=>{ MAP9.half=+sz.value; lab(); }); sz.addEventListener('change',()=>{ map9Save(); if(MAP9.on) map9Kick(); });
+  ey.addEventListener('input',()=>{ MAP9.eye=+ey.value; lab(); }); ey.addEventListener('change',map9Save);
+  document.getElementById('tMap9X').addEventListener('change',e=>{ MAP9.exact=e.target.checked; document.getElementById('map9XBox').hidden=!MAP9.exact; map9Save(); if(MAP9.exact) document.getElementById('map9Addr').focus(); });
+  const mapOn=()=>{ if(!MAP9.on){ const t=document.getElementById('tMap9'); t.checked=true; t.dispatchEvent(new Event('change')); } };
+  const go=async()=>{ const q=document.getElementById('map9Addr').value.trim(); if(!q) return;
+    const ll=map9ParseLL(q);
+    if(ll){ MAP9.geo=false; const nm=Math.abs(ll[0]).toFixed(5)+'° '+(ll[0]>=0?'N':'S')+', '+Math.abs(ll[1]).toFixed(5)+'° '+(ll[1]>=0?'E':'W'); setObs({name:nm,lat:ll[0],lon:ll[1]}); mapOn(); map9Status('Centred on '+nm+'.'); map9Credit(); return; }
+    map9Status('Looking up the address…');
+    try{ const j=await map9Geocode(q); const m=j&&j.result&&j.result.addressMatches&&j.result.addressMatches[0];
+      if(!m){ map9Status('No match for that address. Try adding the town and state.'); return; }
+      MAP9.geo=true; setObs({name:m.matchedAddress||q,lat:m.coordinates.y,lon:m.coordinates.x});
+      mapOn(); map9Status('Found: '+m.matchedAddress); }
+    catch(err){ map9Status(String(err&&err.message||err)); } };
+  document.getElementById('map9Go').addEventListener('click',go);
+  const ask=document.getElementById('map9Ask');
+  document.getElementById('map9Dev').addEventListener('click',()=>{ ask.hidden=false; });
+  document.getElementById('map9Down').addEventListener('click',()=>{ if(!MAP9.on){ const t=document.getElementById('tMap9'); t.checked=true; t.dispatchEvent(new Event('change')); }
+    if(state.mode!=='sky') setMode('sky'); slew=null; gTrack=null; state.vy=state.vp=0; state.pitch=-1.2; state.tFov=state.fov=Math.max(state.fov,60);
+    toast(MAP9.ready?'Looking down at the ground map.':map9Blocked()?'This preview page blocks outside maps, so the ground map is blank here.':'Looking down. The map shows here once it has loaded.'); });
+  document.getElementById('map9No').addEventListener('click',()=>{ ask.hidden=true; map9Status('Not using the device location. Type an address or coordinates instead.'); });
+  document.getElementById('map9Yes').addEventListener('click',()=>{ ask.hidden=true;
+    if(!navigator.geolocation){ map9Status('This browser cannot share a location. Type an address or coordinates instead.'); return; }
+    map9Status('Waiting for the device location…');
+    navigator.geolocation.getCurrentPosition(p=>{
+      const la=p.coords.latitude, lo=p.coords.longitude, acc=p.coords.accuracy;
+      let keep=null; try{ keep=localStorage.getItem('ue-obs'); }catch(e){}
+      MAP9.geo=false; setObs({name:'My location (device)',lat:la,lon:lo});
+      try{ if(keep===null) localStorage.removeItem('ue-obs'); else localStorage.setItem('ue-obs',keep); }catch(e){}   // not saved for next visit
+      mapOn(); map9Status('Centred on your device location'+(isFinite(acc)?', good to about '+(acc>=1000?(acc/1000).toFixed(1)+' km':Math.round(acc)+' m'):'')+'.');
+    }, err=>{ map9Status(map9Blocked()?MAP9_PREV:(err&&err.code===1?'Location was not allowed.':'The device location could not be found.')+' Type an address or coordinates instead.'); },
+    {enableHighAccuracy:true,timeout:20000,maximumAge:0}); });
+  document.getElementById('map9Addr').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); go(); } });
+  map9Credit(); } }
+SKY2.map9={MAP9,MAP9L,map9Build,map9Box,merc,map9Geocode,map9ParseLL};
+
+/* ---------- v11: control boxes hug the screen edges ----------
+   Luke's standing rule: drag a control box near an edge and it snaps flat against it (each edge on its own, so corners work).
+   Controls that sit above the bottom strip are stacked right on top of it, along the edge, not out in the middle of the view.
+   Every new control goes at an edge too. Settings > Touch, mouse and popup has a switch to turn the snapping off. */
+const EDGE9={on:true, K:'ue-edgesnap', px:()=>coarse?34:28, hit:{l:false,r:false,t:false,b:false}};
+try{ if(localStorage.getItem(EDGE9.K)==='0') EDGE9.on=false; }catch(e){}
+{ const st=document.createElement('style'); st.textContent=`
+.edge9{position:fixed;z-index:95;pointer-events:none;background:rgba(143,211,255,.85);box-shadow:0 0 10px rgba(143,211,255,.9);opacity:0;transition:opacity .12s}
+.edge9.on{opacity:1}
+#edge9l{left:0;top:0;bottom:0;width:3px}#edge9r{right:0;top:0;bottom:0;width:3px}#edge9t{left:0;right:0;top:0;height:3px}#edge9b{left:0;right:0;bottom:0;height:3px}
+#editBar{top:calc(env(safe-area-inset-top,0px) + 10px)!important;transform:translateX(-50%)!important}
+#map9Cr{left:auto!important;right:6px!important;transform:none!important;text-align:right}`;
+  document.head.appendChild(st);
+  for(const s of 'lrtb'){ const d=document.createElement('div'); d.className='edge9'; d.id='edge9'+s; document.body.appendChild(d); } }
+function edge9Show(h){ for(const s of 'lrtb'){ const d=document.getElementById('edge9'+s); if(d) d.classList.toggle('on',!!(h&&h[s])); } }
+/* x, y: top-left in pixels; fw, fh: the free room; w, h: the box. Returns the snapped x, y and which edges it hugs. */
+function edge9Snap(x,y,fw,fh,w,h){
+  const T=EDGE9.px(), hit={l:false,r:false,t:false,b:false};
+  if(!EDGE9.on) return {x,y,hit};
+  if(x<=T){ x=0; hit.l=true; } else if(fw-x<=T){ x=fw; hit.r=true; }
+  if(y<=T){ y=0; hit.t=true; }
+  else if(h?innerHeight-(y+h)<=T:fh-y<=T){ y=h?Math.max(0,Math.min(fh,innerHeight-h)):fh; hit.b=true; }
+  return {x,y,hit};
+}
+/* the movable controls (Settings > unlock, or Ctrl+Alt drag) */
+{ const _mt=moveTo; moveTo=function(e){ _mt(e); if(!mv) return;
+    const sc=winScale(mv.id), el=mv.el, w=el.offsetWidth*sc, h=el.offsetHeight*sc, fw=Math.max(1,innerWidth-w), fh=Math.max(1,innerHeight-h);
+    const x0=parseFloat(el.style.left)||0, y0=parseFloat(el.style.top)||0, s=edge9Snap(x0,y0,fw,fh,w,h);
+    el.style.left=s.x+'px'; el.style.top=s.y+'px'; layout[mv.id]={x:s.x/fw,y:s.y/fh}; if(sc!==1) layout[mv.id].s=sc; edge9Show(s.hit); }; }
+{ const _em=endMove; endMove=function(e){ _em(e); edge9Show(null); }; }
+/* the info popup (its handle, or a mouse drag anywhere on it) */
+{ const _ta=tipPinApply; tipPinApply=function(){
+    const dragging=tip.classList.contains('tdrag');
+    if(dragging&&tipPinned()){ const sc=(layout.tip&&layout.tip.s)||1, w=tip.offsetWidth*sc, h=tip.offsetHeight*sc;
+      const fw=Math.max(1,innerWidth-w), fh=Math.max(1,innerHeight-80), p=layout.tip.p;
+      const s=edge9Snap(clampN(p[0],0,1)*fw,clampN(p[1],0,1)*fh,fw,fh,w,h);
+      layout.tip.p=[s.x/fw,clampN(s.y/fh,0,1)]; edge9Show(s.hit); }
+    else edge9Show(null);
+    return _ta.apply(this,arguments); }; }
+addEventListener('pointerup',()=>{ if(!mv) setTimeout(()=>{ if(!tip.classList.contains('tdrag')) edge9Show(null); },0); },true);
+/* boxes that belong above the bottom strip sit right on it, along the bottom edge */
+function edge9Stack(){
+  const dk=document.getElementById('dock'); if(!dk) return;
+  const r=dk.getBoundingClientRect(), top=r.height&&getComputedStyle(dk).opacity!=='0'&&!layout.modes&&!layout.clock?r.top:innerHeight;
+  const above=Math.max(0,innerHeight-top);
+  const gb=document.getElementById('gbar'); if(gb&&!document.body.classList.contains('galopen')) gb.style.setProperty('bottom',(above+6)+'px','important');
+  const cr=document.getElementById('map9Cr'); if(cr) cr.style.setProperty('bottom',(above+1)+'px','important');
+}
+addEventListener('resize',edge9Stack);
+{ let t9=0; const _us=updateSky2; updateSky2=function(dt){ const r=_us.apply(this,arguments); if((t9+=dt)>0.5){ t9=0; edge9Stack(); } return r; }; }
+/* Settings > Touch, mouse and popup */
+{ const hold=document.getElementById('tHold'), at=hold&&hold.closest('label');
+  if(at){ const l=document.createElement('label'); l.className='t'; l.innerHTML=`Snap boxes to the screen edges <input type="checkbox" class="sw" id="tEdge9"${EDGE9.on?' checked':''}>`;
+    at.parentNode.insertBefore(l,at);
+    l.querySelector('input').addEventListener('change',e=>{ EDGE9.on=e.target.checked; try{ localStorage.setItem(EDGE9.K,EDGE9.on?'1':'0'); }catch(err){} }); } }
+SKY2.edge9={EDGE9,edge9Snap,edge9Stack,edge9Show};
+
+/* ---------- v11: Instructions for use ----------
+   A button at the very bottom of Settings opens a guide to every control, including the hidden ones, grouped by the
+   kind of device. The guide window hugs the left edge of the screen (Luke's edge rule). Keep it up to date each round. */
+const HELP9=[
+ ['pc','Computer: mouse and keyboard',[
+  ['Look around','Drag on the view with the left mouse button. In the Solar System this turns the view.'],
+  ['Zoom','Turn the mouse wheel over the view.'],
+  ['Pick an item','Click it. Its popup opens beside it.'],
+  ['Close the popup','Right-click anywhere outside it, or press its X.'],
+  ['Centre on something','Double right-click it, or double right-click an empty spot to turn the view there.'],
+  ['Put a window back','Double right-click a window: it goes back to its usual size in the middle of the screen.'],
+  ['Lock on an item','Hold the left button still on it for about half a second. While you hold, dragging turns around it and the wheel zooms on it.'],
+  ['Move the popup','Drag anywhere on it that is not a button or link, or drag its ✥ handle. It then stays where you put it. Double-click the handle to let it follow what you pick again.'],
+  ['Move any control box','Hold Ctrl and Alt and drag it with the left button, even while the controls are locked. Or turn on Settings > Move controls (unlock to drag).'],
+  ['Snap to the edge','Drag a box close to a screen edge and it snaps flat against it. A blue line shows which edge. Settings > Touch, mouse and popup can turn this off.'],
+  ['Boxes never cover each other','Drop a box on another and the other one slides aside. Settings, the popup, the gallery and this guide get shorter and scroll instead of covering the controls, at any window size and text size. The box you moved last keeps its place.'],
+  ['Move the guide and tour bar','This guide window and the tour bar move like the other boxes: Ctrl+Alt and drag, or unlock the controls in Settings and drag. Ctrl+Shift+Alt and the wheel resizes them.'],
+  ['Make a window or item bigger','Hold Ctrl, Shift and Alt and turn the wheel over it. Ctrl, Shift, Alt with + or − does the same, and 0 puts it back.'],
+  ['Back to usual size','Hold Ctrl, Shift and Alt and middle-click the window or item.'],
+  ['Window wider or narrower','Hold Ctrl and Alt and turn the wheel over the window.'],
+  ['Window taller or shorter','Hold Ctrl and Shift and turn the wheel over the window.'],
+  ['Keys in the sky view','W A S D or the arrow keys turn the view. Q and E zoom.'],
+  ['Keys in the Solar System','W A S D fly, Q and E go down and up, hold Shift to go faster, the arrow keys look around.'],
+  ['Keys anywhere','R resets the view, L lines, N names, M switches Sky and Solar System, G opens the gallery, Space pauses time, [ and ] (or , and .) change the clock speed by one step at most every half second, Esc closes the gallery or locks the controls.'],
+  ['Free look','Settings > Free look: the mouse turns the view like a game. Click picks what is under the crosshair. Esc ends it.'],
+  ['Guided tours','Page Down or Alt and the right arrow goes to the next step. Page Up or Alt and the left arrow goes back.'],
+  ['Menus fading','After 15 seconds of no use the menus fade. Any move, click or key brings them back. Settings > Navigate sets the time.']]],
+ ['touch','Phone and tablet: touch',[
+  ['Look around','Drag one finger on the view.'],
+  ['Zoom','Spread two fingers apart to zoom in, pinch them together to zoom out. Settings > Touch, mouse and popup > Reverse two-finger zoom swaps them.'],
+  ['Pick an item','Tap it.'],
+  ['Lock on an item','Press and hold on it for about half a second. While you hold, dragging turns around it and pinching zooms on it.'],
+  ['Move the popup','Drag its ✥ handle. Double-tap the handle to let it follow what you pick again.'],
+  ['Scroll a window','Drag one finger in it. Or press and hold for a moment, then drag: the window scrolls whatever is under your finger.'],
+  ['Move a control box','Turn on Settings > Move controls (unlock to drag), drag the box, then tap Lock in place. Near an edge it snaps flat against it.'],
+  ['The view bar','The strip along the bottom: Sky, Solar, Gallery, + and − to zoom, Free or Orbit in the Solar System, and the phone pointing button.'],
+  ['Clock speed','The back and forward buttons by the clock change the speed one step at a time, at most one step every half second, so quick taps can\'t run it away. A button dims while it waits. When time is running fast, the opposite button cuts the speed in half toward real time with each tap, so about four taps bring the fastest speeds back to normal. On a phone, one touch is one press however long you hold it. Pause and Now always work. At the end of the clock, the year 3000, the back button turns the clock around at once, and at its start, the year 1000, the forward button does. The speed list next to the clock picks any speed directly.']]],
+ ['point','Phone pointing at the sky',[
+  ['Turn it on','Settings > Touch, mouse and popup > Follow where the phone points, or the pointing button in the view bar. Hold the phone up like a camera: the sky on screen is the sky behind the phone.'],
+  ['Hold the view still','Double-tap the view. Move the phone and nothing changes. Double-tap again to follow the phone.'],
+  ['Hold the phone sideways','Settings > Phone view turns sideways with the phone keeps the real horizon level, and names stay level too.'],
+  ['Zoom','Pinch still zooms while the phone steers.']]],
+ ['glass','Video glasses (RayNeo, XREAL, Rokid)',[
+  ['Connect','Plug the glasses in by USB-C, then Settings > Glasses, headsets and 3D > Connect glasses. Works in Chrome on Android or a computer.'],
+  ['Steer with your head','Glasses steer the view: turn your head and the view turns. Dragging on the screen moves where straight ahead is.'],
+  ['Recentre','Press Recentre the view in Settings, or the Recentre big button on the top row, to make where you look now straight ahead.'],
+  ['Buttons by feel','Big buttons you can press by feel: top row Sky, Solar, Recentre and Menu. Left and right sides Play and Close. Bottom row Zoom out, Pick and Zoom in. Pick takes whatever is under the crosshair in the middle.'],
+  ['3D picture','Side-by-side 3D picture splits the view for each eye. Also switch RayNeo glasses into 3D does it on the glasses too. Names and popups inside the 3D picture keeps the labels in both eyes.'],
+  ['Reconnect','Reconnect glasses by themselves picks the glasses up again when they are plugged back in.']]],
+ ['xr','VR and AR headsets',[
+  ['Start','Press Enter VR or Enter AR in Settings > Glasses, headsets and 3D, or in the view bar. They show only when the headset browser offers them.'],
+  ['Pick','Point a controller (or your hand) at an item and pull the trigger (or pinch).'],
+  ['Let go of an item','Squeeze the grip.'],
+  ['Turn','Push the thumbstick left or right to turn by 30 degrees.'],
+  ['Fly or resize','Push the thumbstick up or down: in the Solar System this flies in and out, and in AR it makes the model bigger or smaller.'],
+  ['Stop','Use the headset menu, or Exit VR / Exit AR.']]],
+ ['ar','Android phone AR',[
+  ['Start','Press Enter AR (Chrome on Android with Google Play Services for AR). The Solar System appears about a metre in front of the phone. Walk around it.'],
+  ['Pick','Tap a planet on screen.'],
+  ['Buttons','Exit AR top left, Close top right, Smaller bottom left, Bigger bottom right, Play in the middle at the bottom.']]],
+ ['map','Ground map (sky view)',[
+  ['Turn it on','Settings > Ground map > Show a map of the ground under you, then press Look down at the map, or look down below the horizon yourself.'],
+  ['Where it works','On the live site. The Claude preview page blocks maps and lookups from other websites, so there the map stays blank and a note says so.'],
+  ['Kinds of map','Each kind of map has its own switch: aerial photo, shape of the land, topo map, rivers and lakes, contour lines, streets and roads, street names, buildings, house addresses, landmarks, town and county lines, place names.'],
+  ['Size and height','Map size sets how far across the map reaches. Look from this high sets how high above it you stand.'],
+  ['Exact location','Turn on Exact location, then type a US street address or coordinates like 35.9851, -96.7670 and press Go. The place search works as before.'],
+  ['Your device location','Use my device\'s location asks you Yes or No first, then your browser asks too. It is used for this visit only.'],
+  ['House addresses','Show when the map is small, about 1.8 km across or less.']]],
+ ['fic','Fiction places',[
+  ['Turn a show on','Settings > Stargate places, Star Trek places or Babylon 5 places, or Show on the sky in the gallery\'s Fiction tab. Each show has its own switch.'],
+  ['Names stay up','While a show is on, its place names stay on screen at every zoom, in daylight, with something else picked and when the menus fade out. Names of places below the horizon hide with their marks.']]]];
+{ const st=document.createElement('style'); st.textContent=`
+#help9b{width:100%;margin:10px 0 4px;min-height:44px;font:600 14px var(--ui)}
+#help9{position:fixed;left:0;top:0;bottom:0;width:min(440px,100vw);z-index:70;display:none;flex-direction:column;background:rgba(6,14,28,.96);border-right:1px solid rgba(143,211,255,.3);box-shadow:4px 0 24px rgba(0,0,0,.5);padding:calc(env(safe-area-inset-top,0px) + 12px) 14px calc(env(safe-area-inset-bottom,0px) + 12px)}
+#help9.on{display:flex}
+#help9 .h9top{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+#help9 h2{margin:0;flex:1;font:700 17px var(--ui);color:#ffe2a8}
+#help9 select{width:100%;min-height:40px;margin-bottom:8px;border-radius:8px;background:rgba(4,10,20,.9);color:#fff;border:1px solid rgba(143,211,255,.3);font:500 14px var(--ui)}
+#help9 .h9body{overflow-y:auto;flex:1;padding-right:4px}
+#help9 h3{font:700 14.5px var(--ui);color:#8fd3ff;margin:14px 0 6px}
+#help9 dl{margin:0}#help9 dt{font:600 13.5px var(--ui);color:#fff;margin-top:8px}#help9 dd{margin:2px 0 0;font:500 13px/1.45 var(--ui);color:#cfdbea}
+#help9 .x9{min-width:40px;min-height:40px}`; document.head.appendChild(st); }
+{ const box=document.createElement('div'); box.id='help9'; box.setAttribute('role','dialog'); box.setAttribute('aria-label','Instructions for use');
+  box.innerHTML='<div class="h9top"><h2>Instructions for use</h2><button class="x9" id="help9x" aria-label="Close">✕</button></div>'+
+   '<select id="help9s"><option value="">Every device</option>'+HELP9.map(([k,t])=>`<option value="${k}">${t}</option>`).join('')+'</select>'+
+   '<div class="h9body">'+HELP9.map(([k,t,rows])=>`<section data-h9="${k}"><h3>${t}</h3><dl>${rows.map(([a,b])=>`<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl></section>`).join('')+'</div>';
+  document.body.appendChild(box);
+  const sel=box.querySelector('#help9s'), body=box.querySelector('.h9body');
+  sel.addEventListener('change',()=>{ for(const s of body.querySelectorAll('section')) s.hidden=!!sel.value&&s.dataset.h9!==sel.value; body.scrollTop=0; });
+  box.addEventListener('keydown',e=>{ e.stopPropagation(); if(e.key==='Escape') box.classList.remove('on'); });
+  for(const ev of ['pointerdown','wheel','touchstart']) box.addEventListener(ev,e=>e.stopPropagation(),{passive:true});
+  box.querySelector('#help9x').addEventListener('click',()=>box.classList.remove('on'));
+  const b=document.createElement('button'); b.id='help9b'; b.className='act'; b.textContent='Instructions for use';
+  b.addEventListener('click',()=>{ sel.value=coarse?(SKY2.phone&&SKY2.phone.phone.on?'point':'touch'):'pc'; sel.dispatchEvent(new Event('change')); box.classList.add('on');
+    if(innerWidth<=700||coarse){ const p=$('#panel'); if(p) p.classList.remove('open'); } });
+  const p=$('#panel'), keep=()=>{ if(p&&p.lastElementChild!==b) p.appendChild(b); };
+  keep(); setTimeout(keep,0); if(p) new MutationObserver(keep).observe(p,{childList:true}); }
+SKY2.help9={HELP9};
+
+/* ---------- v11: fiction marks stand out for fans ----------
+   Luke: "make the fiction tracked items a bit larger and a lot brighter when they are selected".
+   When a show's marks are switched on they are drawn about a third larger, much brighter (their colour mixed toward white)
+   with a soft glow behind each one, and their names are larger and brighter. The picked one (or the one under the mouse)
+   is about twice the size, with a slow pulsing ring, and its name is larger still. Works in the sky and on the
+   Solar System backdrop, and for the Stargate gate-address marks. */
+const FICB={set:new Set([...FKEYS.map(k=>FIC[k].rgb),SGA_RGB]), bright:new Map(), t:0};
+for(const c of FICB.set) FICB.bright.set(c,c.map(v=>Math.min(1,v*0.5+0.5)));
+{ const _gp=gPut; gPut=function(v,rgb,size,shape,alp){
+    if(!FICB.set.has(rgb)) return _gp(v,rgb,size,shape,alp);
+    const hi=alp>=1, b=FICB.bright.get(rgb), s=size*(hi?1.9:1.35);
+    _gp(v,rgb,s*2.3,2,hi?0.5:0.3);                                                   // soft glow
+    if(hi) _gp(v,b,s*(2.6+0.35*Math.sin(FICB.t*3)),0,0.75+0.2*Math.sin(FICB.t*3));   // pulsing ring on the picked one
+    return _gp(v,b,s,shape,1); }; }
+{ const st=document.createElement('style'); st.textContent=
+  `.lbl.fic{font:italic 700 13.5px/1.1 var(--ui);text-shadow:0 0 3px #000,0 0 7px #000,0 0 10px currentColor}
+   .lbl.fic.sg{color:#c4dcff}.lbl.fic.st{color:#ffc2d4}.lbl.fic.b5{color:#e6d6ff}
+   .lbl.fic.fsel{font-size:16px;color:#fff;text-shadow:0 0 3px #000,0 0 8px #000,0 0 14px currentColor}`;
+  document.head.appendChild(st);
+  for(const a of ficAnch){ a.label.w=a.label.el.offsetWidth; a.label.h=a.label.el.offsetHeight; } }
+{ let last=null; const _ff=ficFrame; ficFrame=function(){ FICB.t=performance.now()/1000; const r=_ff.apply(this,arguments);
+    const cur=selected&&selected.kind==='fic'?selected:hover&&hover.kind==='fic'?hover:null;
+    if(cur!==last){ if(last&&last.label) last.label.el.classList.remove('fsel'); if(cur&&cur.label){ cur.label.el.classList.add('fsel'); cur.label.w=cur.label.el.offsetWidth; } last=cur; }
+    return r; }; }
+SKY2.ficb=FICB;
+
+/* ---------- v11: time controls that always answer ----------
+   Luke: slow the time forward and back buttons so quick presses can't ramp the speed up by accident, and the time
+   controls "fail often and using the drop down is sometimes the only way to regain control".
+   1. The << and >> buttons and the [ ] , . keys take a new step at most every half second. A press in between is ignored
+      and the button dims for the rest of that half second, so it is clear the press was seen.
+   2. Causes of the controls not answering, now fixed:
+      - While watching a solar eclipse, the guide kept forcing the speed back to 1 minute or 10 seconds a second every
+        frame, so >> did nothing. Once you touch the time controls, the guide stops setting the speed.
+      - After picking a launch, flare or guided event, a timer started the clock a moment later, even if you had paused it
+        in between. Touching the time controls now cancels that timer.
+      - At the end of the clock's range (the years 1000 and 3000) the clock pauses. Pressing << there used to step through
+        every slower forward speed (each one pausing again at once). Now << at the year 3000 runs backward at the same speed
+        right away, and >> at the year 1000 runs forward.
+      - Pressing << while the clock runs fast forward (or >> while it runs fast backward) took one small step a press,
+        so a spinning planet kept spinning. Now each such press halves the steps left to real time.
+      - One touch is one press, however long the finger stays down, and the buttons don't open the phone's own menu.
+      - After using the speed drop-down or clicking a time button, the keyboard focus stayed on it, so the Space and [ ]
+        keys could act twice or not at all. Focus now leaves them after use. */
+const RATE9={gap:500,last:-1e9};
+{ const st=document.createElement('style'); st.textContent='#cBack.wait9,#cFwd.wait9{opacity:.45;transition:opacity .1s}'; document.head.appendChild(st); }
+function clockUser(){
+  playTok++;
+  if(typeof focusLaunch==='function') focusLaunch.tok=(focusLaunch.tok||0)+1;
+  if(typeof focusFlare==='function') focusFlare.tok=(focusFlare.tok||0)+1;
+  if(watch) watch.userRate=true; }
+{ const _wf=watchFrame; watchFrame=function(){ if(watch&&watch.userRate) return; return _wf.apply(this,arguments); }; }
+function rate9Wait(d){ const b=document.getElementById(d<0?'cBack':'cFwd'); if(!b) return; b.classList.add('wait9'); clearTimeout(b._w9);
+  b._w9=setTimeout(()=>b.classList.remove('wait9'),Math.max(60,RATE9.gap-(performance.now()-RATE9.last))); }
+{ const _sr=stepRate; stepRate=function(d){
+    const now=performance.now(); if(now-RATE9.last<RATE9.gap){ rate9Wait(d); return false; }
+    RATE9.last=now; clockUser(); rate9Wait(d);
+    const r=RATES[clk.idx], atMax=clk.ms>=T_MAX-1000, atMin=clk.ms<=T_MIN+1000;
+    if((d<0&&atMax&&r>0)||(d>0&&atMin&&r<0)){ const j=RATES.indexOf(-r); clk.idx=j>=0?j:(d<0?RT_IDX-1:RT_IDX); clk.play=true;
+      toast(d<0?'Running backward from the end of the clock, the year 3000.':'Running forward from the start of the clock, the year 1000.'); return true; }
+    // pressing against the way the clock runs brings a fast speed down quickly: each press halves the number of
+    // steps left to real time (100 years a second gets to real time in about four presses), then goes past it
+    const dist=clk.idx-RT_IDX+(r<0?1:0);                  // steps from real time, counted on its own side
+    if(clk.play&&dist!==0&&Math.sign(d)!==Math.sign(r)&&Math.abs(dist)>1){ const keep=Math.trunc(dist/2); clk.idx=r>0?RT_IDX+keep:RT_IDX-1+keep; clk.play=true; }
+    else _sr(d);
+    if((d>0&&atMax&&RATES[clk.idx]>0)||(d<0&&atMin&&RATES[clk.idx]<0)){ clk.play=false; toast(atMax?'The clock is at the year 3000, its end. Press back to run backward.':'The clock is at the year 1000, its start. Press forward to run forward.'); }
+    return true; }; }
+/* one touch or click is one press, however long the finger stays down: a click counts only after its own pointerdown
+   (a click from the keyboard, with no pointer, still counts) */
+for(const id of ['cBack','cFwd']){ const b=document.getElementById(id); if(!b) continue;
+  b.addEventListener('pointerdown',()=>{ b._arm9=true; },true);
+  b.addEventListener('click',e=>{ if(e.detail>0&&!b._arm9){ e.stopImmediatePropagation(); e.preventDefault(); return; } b._arm9=false; },true);
+  b.addEventListener('contextmenu',e=>e.preventDefault()); }
+{ const st=document.createElement('style'); st.textContent='#clock button{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}'; document.head.appendChild(st); }
+for(const id of ['cBack','cFwd','cPlay','cNow']){ const b=document.getElementById(id); if(!b) continue;
+  b.addEventListener('click',()=>{ if(id==='cPlay'||id==='cNow') clockUser(); setTimeout(()=>b.blur(),0); }); }
+{ const s=document.getElementById('cSpeed'); if(s) s.addEventListener('change',()=>{ clockUser(); setTimeout(()=>s.blur(),0); }); }
+addEventListener('keydown',e=>{ if(e.key===' '&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&e.target&&e.target.closest&&e.target.closest('#clock')&&e.target.tagName!=='SELECT'){ e.target.blur(); } },true);
+addEventListener('keydown',e=>{ const t=e.target, tag=t&&t.tagName; if(tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA') return; if(e.key===' ') clockUser(); },true);
+SKY2.rate9={RATE9,clockUser};
+
+/* ---------- v11: fiction place names stay on screen the whole time a show is switched on ----------
+   Luke: "make sure all the names of the shows destinations are displayed the whole time the option is selected".
+   While a show's switch is on, its place names (and the worked-out Stargate gate addresses) are shown at every zoom,
+   in daylight, with something else picked, and while the menus are faded out. They are placed before every other name,
+   so other names make room for them, and when two fiction names would cover each other the second one moves just
+   above or below. Names of places below the horizon stay hidden with their marks, as every other name does. */
+const FKEEP={on:true};
+const fkeep=o=>FKEEP.on&&o&&((o.kind==='fic'&&ficOn(o)&&(!o.body||state.planets!==false))||(o.kind==='sga'&&sgaOn()));
+/* fiction names go first in the name lists, so other names make room for them */
+const fkeepSort=list=>{ if(!list||list._fk9===list.length) return; const a=[], b=[];
+  for(const L of list){ const k=L&&L.obj&&L.obj.kind; (k==='fic'||k==='sga'?a:b).push(L); }
+  if(a.length){ list.length=0; list.push(...a,...b); } list._fk9=list.length; };
+/* "With something picked, hide unrelated names" leaves fiction names alone while their show is on */
+{ const _k=pick9Keep; pick9Keep=function(o,t){ return fkeep(o)||_k(o,t); }; }
+{ const _pl=placeLabels; placeLabels=function(list,cam,enabled,hl){
+    fkeepSort(list);
+    const en=o=>enabled(o)||(fkeep(o)&&!(o.v&&belowHz(o.v,1.5)));
+    const r=_pl(list,cam,en,hl);
+    // a fiction name that lost its spot to another fiction name moves just above or below it
+    const placed=placeLabels.placed; if(!placed||!list) return r;
+    for(const L of list){ const o=L&&L.obj; if(!o||(o.kind!=='fic'&&o.kind!=='sga')) break;
+      if(L.shown||!fkeep(o)||(o.v&&belowHz(o.v,1.5))) continue;
+      if(cam===camera&&typeof OCC!=='undefined'&&OCC.on&&typeof occSkyHidden==='function'&&occSkyHidden(o)) continue;
+      const p=projWith(cam,state.mode==='solar'&&o.pos?o.pos:o.v); if(!p) continue;
+      const x=L.anchor?p.x-10:L.center?p.x-L.w/2:p.x+L.dx*(state.mode==='sky'?zoomScale():1), y0=L.anchor?p.y-L.h/2:L.center?p.y-L.h/2+L.dy:p.y+L.dy;
+      if(x<-L.w||y0<-L.h||x>W||y0>H) continue;
+      const hit=yy=>{ for(const q of placed){ if(x<q[2]&&x+L.w>q[0]&&yy<q[3]&&yy+L.h>q[1]) return true; } return false; };
+      const s=L.h+3; for(const dy of [s,-s,2*s,-2*s,3*s,-3*s]){ const y=y0+dy; if(y<0||y>H-L.h||hit(y)) continue;
+        placed.push([x-3,y-2,x+L.w+3,y+L.h+2]); L.x=x; L.y=y; L.el.style.transform=`translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`; L.shown=true; L.el.classList.remove('off'); break; } }
+    return r; }; }
+/* the faded-menus timer never touches names, but say so in Settings next to the show switches */
+{ const ref=document.getElementById('tFic_b5'); const lab=ref&&ref.closest('label');
+  if(lab){ const p=document.createElement('p'); p.className='note'; p.id='fkeepNote'; p.textContent='While a show is on, its place names stay on screen at every zoom, in daylight and when the menus fade out.'; lab.after(p); } }
+SKY2.fkeep={FKEEP,fkeep};
+
+/* ---------- v11: control boxes never cover each other ----------
+   Luke saw the controls and the Settings panel covering each other in Edge. Every few frames this looks at every box on
+   screen and keeps them apart, at any window size and text size:
+   - the box being dragged wins, and the boxes it lands on step aside;
+   - the controls (bottom strip, clock, view bar, info box, menu button, tour bar) slide the shortest way to free room;
+   - the big windows (Settings, the popup, the gallery, the guide, the gate panel) get shorter and scroll, or slide to a
+     side that has room, so they always stop short of the controls.
+   Nothing is saved by this: the places you choose stay as you chose them, and the boxes go back when there is room again.
+   The guide window and the tour bar can now be moved and resized like the other boxes. */
+const OVL9={gap:6, minH:150, last:0, n:0, moved:{}};
+const OVL_MOVE=['dock','modes','clock','menuBtn','hud','gbar'];
+const OVL_FIT=['gallery','help9','gate9','panel','tip'];
+const ovlShown=el=>{ if(!el||!el.isConnected) return false; if(!el.getClientRects().length) return false;
+  const cs=getComputedStyle(el); if(cs.display==='none'||cs.visibility==='hidden') return false;
+  if(el.id==='gallery'&&!el.classList.contains('open')) return false;
+  if(el.id==='tip'&&!el.classList.contains('on')) return false;
+  if((el.id==='modes'||el.id==='clock')&&el.parentNode===dock) return false;   // inside the bottom strip, which counts as one box
+  if(el.id==='dock'&&!el.querySelector(':scope>*')) return false;
+  const r=el.getBoundingClientRect(); return r.width>1&&r.height>1; };
+const ovlT=el=>{ const t=(el.style.translate||'').trim().split(/\s+/); return [parseFloat(t[0])||0,parseFloat(t[1])||0]; };
+const ovlHit=(a,b,g)=>a.x<b.x+b.w+g&&b.x<a.x+a.w+g&&a.y<b.y+b.h+g&&b.y<a.y+a.h+g;
+const ovlArea=(a,b)=>Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x))*Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));
+function ovlSet(el,dx,dy,mh){
+  dx=Math.round(dx); dy=Math.round(dy);
+  const t=dx||dy?`${dx}px ${dy}px`:''; if((el.style.translate||'')!==t) el.style.translate=t;
+  const m=mh==null?'':Math.round(mh)+'px'; if(el.style.maxHeight!==m) el.style.maxHeight=m;
+  if(dx||dy||mh!=null) OVL9.moved[el.id]=1; else delete OVL9.moved[el.id]; }
+/* where the box would be with no nudge from here */
+function ovlBase(el,fit){ const r=el.getBoundingClientRect(), [tx,ty]=ovlT(el);
+  let h=r.height;
+  if(fit){ const sc=parseFloat(el.style.scale)||1, natural=(el.scrollHeight+2)*sc;
+    const keep=el.style.maxHeight; if(keep) el.style.maxHeight='';
+    const cm=parseFloat(getComputedStyle(el).maxHeight); if(keep) el.style.maxHeight=keep;
+    h=Math.min(Math.max(h,natural),(cm>0?cm:Infinity)*sc,innerHeight-2*OVL9.gap); }
+  return {x:r.left-tx,y:r.top-ty,w:r.width,h}; }
+const ovlIn=(b,W,H)=>b.x>=-0.5&&b.y>=-0.5&&b.x+b.w<=W+0.5&&b.y+b.h<=H+0.5;
+const ovlClamp=(v,a,b)=>b<a?a:Math.max(a,Math.min(b,v));
+/* a control slides the shortest way to a spot where it covers nothing */
+function ovlMove(b,placed,W,H){
+  const G=OVL9.gap, free=c=>ovlIn(c,W,H)&&!placed.some(p=>ovlHit(c,p,G-0.5));
+  const start={x:ovlClamp(b.x,0,W-b.w),y:ovlClamp(b.y,0,H-b.h),w:b.w,h:b.h};
+  if(free(start)) return start;
+  const xs=new Set([start.x,0,W-b.w]), ys=new Set([start.y,0,H-b.h]);
+  for(const p of placed){ xs.add(p.x+p.w+G); xs.add(p.x-G-b.w); ys.add(p.y+p.h+G); ys.add(p.y-G-b.h); }
+  let best=null, bd=Infinity, low=null, la=Infinity;
+  for(const x0 of xs) for(const y0 of ys){ const c={x:ovlClamp(x0,0,W-b.w),y:ovlClamp(y0,0,H-b.h),w:b.w,h:b.h};
+    const d=Math.abs(c.x-b.x)+Math.abs(c.y-b.y);
+    if(free(c)){ if(d<bd){ bd=d; best=c; } }
+    else if(!best){ const a=placed.reduce((s,p)=>s+ovlArea(c,p),0)+d*0.01; if(a<la){ la=a; low=c; } } }
+  return best||low||start; }
+/* a window gets shorter and scrolls, or slides to a side with room, so it stops short of the controls */
+function ovlFit(b,placed,W,H,cap){
+  const G=OVL9.gap, want=Math.min(b.h,cap||Infinity), need=Math.min(want,OVL9.minH);
+  const xs=new Set([ovlClamp(b.x,0,W-b.w),0,W-b.w]); for(const p of placed){ xs.add(p.x+p.w+G); xs.add(p.x-G-b.w); }
+  let best=null, bs=-Infinity;
+  for(const x0 of xs){ const x=ovlClamp(x0,0,W-b.w), col=placed.filter(p=>p.x<x+b.w+G&&x<p.x+p.w+G).sort((a,c)=>a.y-c.y);
+    let top=0; const gaps=[];
+    for(const p of col){ if(p.y-G>top) gaps.push([top,p.y-G]); top=Math.max(top,p.y+p.h+G); }
+    if(H-top>0) gaps.push([top,H]);
+    for(const [a,z] of gaps){ if(z-a<=0) continue; let h, y;
+      if(z-a>=want){ h=want; y=ovlClamp(b.y,a,z-h); }                    // it fits whole: slide it in
+      else { const y0=ovlClamp(b.y,a,z); if(z-y0>=need){ y=y0; h=z-y0; } else { y=a; h=z-a; } }   // shorter, keeping its top where it can
+      const d=Math.abs(x-b.x)+Math.abs(y-b.y);
+      const s=(h>=need?1e6:0)+(h>=want?1e5:0)+(h>=need?h*0.5-d:h*10-d*0.01);   // room first, then the smallest slide
+      if(s>bs){ bs=s; best={x,y,w:b.w,h}; } } }
+  return best||{x:b.x,y:b.y,w:b.w,h:Math.max(60,Math.min(want,H))}; }
+function ovlRun(cap){
+  const W=innerWidth, H=innerHeight, placed=[], done=new Set(); let short=false, nFit=0;
+  const dragEl=typeof mv!=='undefined'&&mv?mv.el:(OVL9.hold||tip.classList.contains('tdrag')||tip.classList.contains('mdrag')?tip:null);
+  if(dragEl) OVL9[OVL_FIT.includes(dragEl.id)?'lastFit':'lastMove']=dragEl.id;
+  const first=(list,id)=>{ const i=list.indexOf(id); return i>0?[id,...list.slice(0,i),...list.slice(i+1)]:list; };
+  // the box you moved last comes first, so the boxes it was dropped on step aside; a window never pushes the controls
+  const order=[...first(OVL_MOVE,OVL9.lastMove).map(id=>[id,false]),...first(OVL_FIT,OVL9.lastFit).map(id=>[id,true])];
+  for(const [id,fit] of order){ const el=document.getElementById(id); if(!el) continue;
+    if(!ovlShown(el)){ if(OVL9.moved[id]) ovlSet(el,0,0,null); continue; }
+    const b=ovlBase(el,fit); done.add(id);
+    if(el===dragEl){ ovlSet(el,0,0,null); const r=el.getBoundingClientRect(); placed.push({x:r.left,y:r.top,w:r.width,h:r.height}); continue; }
+    const p=fit?ovlFit(b,placed,W,H,cap):ovlMove(b,placed,W,H);
+    if(fit){ nFit++; if(p.h<Math.min(b.h,OVL9.minH)-0.5) short=true; }
+    ovlSet(el,p.x-b.x,p.y-b.y,fit&&p.h<b.h-0.5?p.h/(parseFloat(el.style.scale)||1):null);
+    placed.push(p); }
+  // two windows fighting for one column: share it, so neither ends up too short to use
+  if(short&&!cap&&nFit>1) return ovlRun(Math.max(OVL9.minH,(H-2*OVL9.gap)/nFit-OVL9.gap));
+  OVL9.n++; OVL9.placed=placed; return placed; }
+/* starting a drag takes the box from where it shows */
+{ const _sm=startMove; startMove=function(el,e,capEl){ const [tx,ty]=ovlT(el);
+    if(tx||ty){ el.style.translate=''; if(el.style.left) el.style.left=(parseFloat(el.style.left)+tx)+'px'; if(el.style.top) el.style.top=(parseFloat(el.style.top)+ty)+'px'; }
+    return _sm.apply(this,arguments); }; }
+/* the guide window and the tour bar move and resize like the other boxes */
+const OVL_EXTRA=['gbar','help9'];
+for(const id of OVL_EXTRA) if(!MOVABLE.includes(id)) MOVABLE.push(id);
+function ovlGrab(){ for(const id of OVL_EXTRA){ const el=document.getElementById(id); if(!el||el.querySelector(':scope>.grab')) continue;
+  const g=document.createElement('div'); g.className='grab'; g.setAttribute('aria-hidden','true'); el.appendChild(g);
+  g.addEventListener('pointerdown',e=>startMove(el,e,g)); } }
+ovlGrab();
+addEventListener('pointerdown',e=>{
+  if(mv||!(e.ctrlKey&&e.altKey)||e.button!==0||coarse) return;
+  const el=e.target&&e.target.closest&&e.target.closest(OVL_EXTRA.map(i=>'#'+i).join(',')); if(!el) return;
+  startMove(el,e,el); },true);
+{ const _es=edge9Stack; edge9Stack=function(){ const r=_es.apply(this,arguments); const gb=document.getElementById('gbar'); if(gb&&layout.gbar) gb.style.removeProperty('bottom'); return r; }; }
+function ovlTick(){ ovlGrab();
+  for(const id of OVL_EXTRA){ const el=document.getElementById(id); if(el&&layout[id]&&!el.style.left&&isShown(el)) applyPos(id); }
+  try{ ovlRun(); }catch(e){ if(!OVL9.err){ OVL9.err=String(e&&e.stack||e); console.error('overlap check',e); } } }
+addEventListener('resize',()=>requestAnimationFrame(ovlTick));
+{ let t=0; const _us=updateSky2; updateSky2=function(dt){ const r=_us.apply(this,arguments); if((t+=dt)>0.2||(typeof mv!=='undefined'&&mv)){ t=0; ovlTick(); } return r; }; }
+/* pressing on the popup takes it from where it shows, so a drag starts under the finger */
+tip.addEventListener('pointerdown',()=>{ const [tx,ty]=ovlT(tip); OVL9.hold=true; if(tx||ty){ tip.style.translate=''; delete OVL9.moved.tip; } },true);
+for(const ev of ['pointerup','pointercancel']) addEventListener(ev,()=>{ OVL9.hold=false; },true);
+SKY2.ovl9={OVL9,ovlRun,ovlMove,ovlFit,ovlBase,ovlTick};
 
 requestAnimationFrame(frame);
 window.__explorer={solar,renderer,clk,spots,spotBy,setGallery:o=>setGallery(o),renderGallery:()=>renderGallery(),setTab:t=>setTab(t),state,stars,cons,dsos,bodies,comets,crafts,eventsAll,focus,camera,fcam,fly,clk,setMode,updateEphemeris,planetEcl,Tof,cometEcl,craftEcl,flyTo,regionList,rg,kuiper,oortPts,dolly,launches,launchById,updateLaunches,gcatCount,lFlash,lPath,lHeads,gFlash,satSet,satGet,updateSats,pickSat,satDisp,getSatPts:()=>satPts,satScene,satLine,satActive:()=>satActive,mdl,JWST,updateModels,MODELS,flares,flareById,updateFlares,getSel:()=>selected,getSizes:()=>osz,getLayout:()=>layout,dashLines,pick,bodyMarks,starPts,sky2:()=>SKY2};   // handy for debugging in the console

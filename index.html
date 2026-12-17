@@ -20432,7 +20432,7 @@ const ROCKETS=(function(){
   // o.manifold adds the F-1's turbine-exhaust manifold ring; o.ext adds a darker radiatively cooled extension; o.vac marks a vacuum engine.
   function engine(g,x,y,z,rt,re,len,o){
     o=o||{}; const e=new T.Group(); e.position.set(x,y,z); g.add(e);
-    const th=rt*0.62, n=o.lite?7:12, seg=o.lite?16:24, pts=[];
+    e.userData.exit14={re,len};const th=rt*0.62, n=o.lite?7:12, seg=o.lite?16:24, pts=[];
     for(let i=0;i<=n;i++){ const f=i/n; pts.push([th+(re-th)*Math.pow(f,0.62), -f*len]); }
     const bell=new T.Mesh(new T.LatheGeometry(pts.slice().reverse().map(([r,h])=>new T.Vector2(r,h)),seg),o.ext?M.nozzleHot():(o.m||M.bell())); e.add(bell);
     const inner=new T.Mesh(new T.LatheGeometry(pts.slice().reverse().map(([r,h])=>new T.Vector2(r*0.985,h)),seg),M.bellIn()); e.add(inner);
@@ -21999,6 +21999,28 @@ const LCOL={earth:'#ffd27a',moon:'#e6e6ee',venus:'#f0d79a',mercury:'#c9c2b8',mar
 function agencySite(ag,t){ const a=ag.split(/[ /(]/)[0], y=new Date(t).getUTCFullYear();
   if(a==='USSR') return 'bk15'; if(a==='Russia') return 'bk81'; if(a==='Japan') return y<2003?'uch':'tng'; if(a==='China') return y<2016?'xc':'wc';
   if(a==='India') return 'shar'; if(a==='ESA'||a==='France') return 'kou'; if(a==='UAE') return 'tng'; return 'cc41'; }
+// NASA SP-4029, individual Apollo mission summaries. Seconds after range zero,
+// stage cutoffs, S-IVB ignition, initial parking orbit in nautical miles.
+for(const [n,utc0,az,first,second,third,cut,lo,hi] of [
+ [9,'16:00:00',72,162.76,536.22,540.82,664.66,99.68,100.74],
+ [10,'16:49:00',72.028,161.63,552.64,556.81,703.76,99.71,100.32],
+ [12,'16:22:00',72.029,161.74,552.34,556.60,693.91,97.8,100.1],
+ [13,'19:13:00',72.043,163.6,592.64,596.90,749.83,99.3,100.3],
+ [14,'21:03:02',75.558,164.10,559.05,563.4,700.56,98.9,100.1],
+ [15,'13:34:00',80.088,159.56,549.06,553.20,694.67,89.6,91.5],
+ [16,'17:54:00',72.034,161.78,559.54,563.60,706.21,90,91.3],
+ [17,'05:33:00',91.503,161.20,559.66,563.80,702.65,90,90.3]
+]){
+ const id='apollo'+n,record=LAUNCHES.find(a=>a[0]===id);
+ if(!record)continue;
+ record[1]=record[1].slice(0,10)+'T'+utc0;record[7]='Saturn V';
+ record[8]='Kennedy Space Center LC-39'+(n===10?'B':'A');record[9]=n===10?'k39b':'k39a';
+ FLIGHTS[id]={rk:'saturn5',az,ins:cut+10,end:cut+30,orb:[lo*1.852,hi*1.852],ascent14:[first,second,third,cut],
+ ev:[[first,'S-IC cutoff','s1'],[first+35,'Escape tower jettison','les',1],...(n===13?[[330.64,'S-II center engine shuts down early']]:[]),[second,'S-II cutoff','s2'],[third,'S-IVB ignition'],[cut,'S-IVB cutoff'],[cut+10,'Parking orbit insertion']],
+ arrTxt:'Initial Earth orbit',note:'This reconstruction ends in parking orbit. It uses NASA staging times with interpolated motion and approximate separation delays.',
+ src:'NASA SP-4029, Apollo '+n+' mission summary',url14:'https://www.nasa.gov/wp-content/uploads/static/history/SP-4029/Apollo_'+String(n).padStart(2,'0')+'a_Summary.htm'};
+}
+
 const launches=LAUNCHES.map(a=>{
   const timed=a[1].length>10, t=Date.parse(timed?a[1]+(a[1].length===16?':00':'')+'Z':a[1]+'T12:00:00Z');
   const L={kind:'launch',id:a[0],t,timed,name:a[2],ag:a[3],dest:a[4],o:a[5],desc:a[6],rocket:a[7],siteTxt:a[8],sk:a[9]||agencySite(a[3],t),page:a[10],craftId:a[11],
@@ -23344,7 +23366,7 @@ function launchCardHTML(L){
   const facts=[['Launched',L.timed?utc(L.t):L.date],['Rocket',L.rocket||'Not in the source list'],['Launch site',L.siteTxt||'Not in the source list'],['Agency',L.ag],['Going to',DEST_NAME[L.dest]],['Outcome',OUTCOME[L.o]]];
   const dl='<dl class="facts">'+facts.map(([a,b])=>`<dt>${a}</dt><dd>${b}</dd>`).join('')+'</dl>';
   return `<div class="gcard launch" role="listitem" tabindex="0" data-k="launch" data-id="${L.id}"><div class="th"><canvas data-ln></canvas></div>`+
-    `<div class="meta"><span class="d">${fmtDay(L.t)}</span><h3>${L.name}</h3><span class="k">${L.ag} · ${DEST_NAME[L.dest]}${L.fl?' · <b class="f3">3D flight</b>':''}</span></div>`+
+    `<div class="meta"><span class="d">${fmtDay(L.t)}</span><h3>${L.name}</h3><button data-watch14="${esc(L.id)}">Watch from pad</button><span class="k">${L.ag} · ${DEST_NAME[L.dest]}${L.fl?' · <b class="f3">3D flight</b>':''}</span></div>`+
     `<div class="more"><p>${L.desc}.</p>${dl}<div class="cr">Date, agency and summary: Wikipedia, “Timeline of Solar System exploration”.${L.page?' Time, rocket and site: '+wikiLink(L.page)+'.':''}</div></div></div>`;
 }
 /* search the launches: every word typed must match somewhere in the name, rocket, agency, pad, destination or year */
@@ -23600,7 +23622,7 @@ function frame(now){
   // clock
   if(clk.play){ const want=clk.ms+RATES[clk.idx]*dt*1000; clk.ms=Math.max(T_MIN,Math.min(T_MAX,want));
     if(want!==clk.ms&&Math.abs(RATES[clk.idx])>1){ clk.play=false; toast('The clock reaches its limit here. It runs from the year 1000 to 3000.'); } }
-  updateEphemeris(clk.ms);
+  Range14.before();updateEphemeris(clk.ms);
   renderer.clear();
   if(state.mode==='sky'){
     // keyboard turning, scaled with zoom so it feels the same at every magnification
@@ -23622,10 +23644,10 @@ function frame(now){
       const f=Math.exp(-dt*4.5); state.vy*=f; state.vp*=f;
     }
     state.fov+=(state.tFov-state.fov)*(1-Math.exp(-dt*10));
-    camera.fov=state.fov; camera.updateProjectionMatrix();
+    Range14.update(now);camera.fov=state.fov; camera.updateProjectionMatrix();
     camera.rotation.set(state.pitch,state.yaw,0); camera.quaternion.premultiply(HQ); if(state.roll) camera.rotateZ(state.roll); camera.updateMatrixWorld(); track12();
   } else {
-    updateFlight(dt,now); track12();
+    updateFlight(dt,now); track12();Range14.update(now);
     // the star backdrop turns with the ship, tilted from the ecliptic to the equator
     camera.quaternion.copy(SKYQ).multiply(fcam.quaternion); camera.fov=fcam.fov; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
     const sun=bodyByKey.sun, dS=fcam.position.length();
@@ -23641,7 +23663,7 @@ function frame(now){
     for(const c of crafts) c.line.visible=state.craft&&pathShown(c);
     belt.p.visible=state.orbits;
     updateRegions(dt);
-    updateFlares(); updateLaunches(); updateSats(); updateModels(); updateSatLine();
+    updateFlares(); updateLaunches(); Range14.afterModels(); updateSats(); updateModels(); updateSatLine();
     fcam.updateMatrixWorld(); updateDashes();
   }
   starMat.uniforms.uScale.value=state.mode==='sky'?zoomScale():1;
@@ -23689,7 +23711,7 @@ function frame(now){
   if(!globeEl.hidden&&tip.classList.contains('on')) globeRender(dt);
   if(tipObj&&tipObj.kind==='sys'&&tip.classList.contains('on')){ const oc=document.getElementById('tipOrb'); if(oc) drawOrbits(oc,tipObj,now); }
   if(galOpen&&gOrb&&gSel) drawOrbits(gOrb,gSel,now);
-  updateHUD(); updateClockUI();
+  updateHUD(); updateClockUI();Range14.draw();
   requestAnimationFrame(frame);
 }
 /* ===================== v8: the sky from a place on Earth =====================
@@ -29065,7 +29087,7 @@ function ll2Add(rows){
     if(!r||typeof r.id!=='string'||launchById[r.id]) continue; const t=Date.parse(r.t); if(!isFinite(t)) continue;
     // skip a launch the built-in list already has (same day, same name)
     const nm=String(r.name||'').toLowerCase(); if(launches.some(L=>Math.abs(L.t-t)<1.5*DAY&&L.name.toLowerCase().split(/[ |]/)[0]===nm.split(/[ |]/)[0]&&nm.includes(L.name.toLowerCase().split(' ')[0]))) continue;
-    const sk='ll2:'+r.id; if(isFinite(r.lat)&&isFinite(r.lon)) LSITES[sk]=[+r.lat,+r.lon,String(r.pad||'Launch pad')];
+    const sk='ll2:'+r.id; if(r.lat!=null&&r.lon!=null&&isFinite(r.lat)&&isFinite(r.lon)) LSITES[sk]=[+r.lat,+r.lon,String(r.pad||'Launch pad')];
     const dest=DEST_NAME[r.dest]?r.dest:'earth', o=OUTCOME[r.o]?r.o:'s';
     const L={kind:'launch',id:r.id,t,timed:true,name:ll2Esc(r.name||'Launch'),ag:ll2Esc(r.ag||'Not listed'),dest,o,desc:ll2Esc(String(r.desc||'An orbital launch').replace(/\.\s*$/,'')),
       rocket:ll2Esc(r.rocket||''),siteTxt:ll2Esc(r.pad||''),sk:LSITES[sk]?sk:agencySite(String(r.ag||''),t),page:null,craftId:null,ms:false,pos:new V3(),I:0,f:-1,vis:false,cruising:false,fl:null,
@@ -29074,7 +29096,7 @@ function ll2Add(rows){
     L.label=mkLabel(slabels,L.name,'launch',L,10,-9,4.2,false);
     launches.push(L); launchById[L.id]=L; n++;
   }catch(e){} }
-  if(n){ launches.sort((a,b)=>a.t-b.t); lT.length=0; for(const L of launches) lT.push(L.t); LL2.n+=n; }
+  if(n){document.dispatchEvent(new Event('launch-update14')); launches.sort((a,b)=>a.t-b.t); lT.length=0; for(const L of launches) lT.push(L.t); LL2.n+=n; }
   return n; }
 function ll2Credit(L){ const x=L.ll2, more=[x.info&&`<a href="${x.info}" target="_blank" rel="noopener">mission page</a>`,x.video&&`<a href="${x.video}" target="_blank" rel="noopener">launch video</a>`,x.wiki&&`<a href="${x.wiki}" target="_blank" rel="noopener">Wikipedia</a>`].filter(Boolean);
   return `Launch, rocket, pad and summary: ${ll2A()}, added to this site by a daily job.${more.length?' More: '+more.join(' · ')+'.':''}`; }
@@ -29203,6 +29225,518 @@ for(const ev of ['pointerup','pointercancel']) addEventListener(ev,()=>{ OVL9.ho
 SKY2.ovl9={OVL9,ovlRun,ovlMove,ovlFit,ovlBase,ovlTick};
 
 requestAnimationFrame(frame);
+// Launch replay. The ground camera uses metres in a rotating local tangent frame.
+const Range14=(()=>{
+const T=THREE,V=T.Vector3,vec=(x=0,y=0,z=0)=>new V(x,y,z),rad=Math.PI/180;
+const prop={
+ k:['Kerosene / LOX','#ffb041','#fff7cb',1],
+ h:['Hydrogen / LOX','#77baff','#d3eaff',.31],
+ m:['Methane / LOX','#688aff','#fff1fc',.8],
+ s:['Solid motor','#ff8136','#fff5bd',1],
+ p:['Hypergolic','#ef8868','#ffdbbd',.58],
+ j:['Hydyne / LOX','#ed995c','#fff2c2',.8]
+};
+const sources={
+ saturn5:['NASA · Apollo 11 flight summary','https://www.nasa.gov/wp-content/uploads/static/history/SP-4029/Apollo_11a_Summary.htm'],
+ falcon9:['SpaceX · Falcon 9','https://www.spacex.com/vehicles/falcon-9/'],
+ starship:['SpaceX · Starship','https://new.spacex.com/vehicles/starship'],
+ sls:['NASA · SLS reference guide','https://www.nasa.gov/wp-content/uploads/2022/03/sls-reference-guide-2022-v2-508-0.pdf'],
+ shuttle:['NASA · Shuttle','https://www.nasa.gov/reference/the-space-shuttle/'],
+ ariane5:['ESA · Ariane 5 ECA','https://www.esa.int/articles/about-us/directorates/commercialisation-and-industry-partnership/hylas/launcher'],
+ juno:['NASA · Explorer I','https://www.nasa.gov/history/sputnik/expinfo.html'],
+ soyuz:['ESA · Soyuz','https://www.esa.int/Applications/Observing_the_Earth/Meteorological_missions/MetOp/About_the_launch'],
+ proton:['ESA · Proton','https://www.esa.int/Science_Exploration/Space_Science/Integral/The_launcher'],
+ titan3e:['NASA · Titan / Centaur','https://www.nasa.gov/wp-content/uploads/2025/06/tc-6-voyager-flight-data-report-1976.pdf']
+};
+sources.falconheavy=sources.falcon9;
+function schedule(L){
+ const f=L.fl;if(!f)return code14(L)==='falcon9'?[['s1','k',0,120]]:[];
+ const last=f.ins,a=L.id==='apollo11',dep=f.dep||{},ev=f.ev;
+ const at=id=>ev.find(v=>v[2]===id)?.[0]??last;
+ if(f.ascent14){
+ const [a,b,c,d]=f.ascent14;return [['s1','k',-8.9,a],['s2','h',a+2,b],['s3','h',c,d]];
+ }
+ const series=(fuel,ids)=>ids.map((id,i)=>[id,fuel,i?at(ids[i-1]):0,at(id)]);
+ switch(f.rk){
+ case 'saturn5':return [['s1','k',-8.9,a?161.63:160],['s2','h',a?164:162,a?548.22:548],['s3','h',a?552.2:552,a?699.33:last],['s3','h',a?9856.2:dep.t,a?10203.03:dep.t+dep.dur]];
+ case 'sls':return [['srb','s',0,at('srb')],['s1','h',-6.4,L.id==='artemisi'?483:480],...(L.id==='artemisi'?[['s2','h',3176,3198],['s2','h',5367,6447]]:[['s2','h',6600,7500]])];
+ case 'shuttle':return [['srb','s',0,123],['pay','h',-6.6,last]];
+ case 'falconheavy':return [['srb','k',0,149],['s1','k',0,184],['s2','k',195,last]];
+ case 'falcon9':return [['s1','k',0,162],['s2','k',165,last]];
+ case 'starship':return [['s1','m',0,155],['pay','m',160,last]];
+ case 'proton':return series('p',['s1','s2','s3']);
+ case 'r7':case 'soyuz':return [['boost','k',0,at('boost')],['core','k',0,Math.min(last,at('core'))],[f.rk==='soyuz'?'blokI':'blokE','k',at('core'),last]];
+ case 'ariane5':return [['s1','h',-7,540],['srb','s',0,140],['s2','h',540,last]];
+ case 'cz5b':return [['srb','k',0,173],['s1','h',0,last]];
+ case 'atlas551':return [['srb','s',0,94],['s1','k',0,263],['s2','h',283,608],['s2','h',1920,2507],['s3','s',2557,2645]];
+ case 'titan3e':return [['srb','s',0,117],['s1','p',117,263],['s2','p',263,473],['centaur','h',473,last]];
+ case 'juno':return [['s1','j',0,155],['tub','s',403,421]];
+ default:return [];
+ }
+}
+let play=null;
+const plumeGeo=new T.CylinderGeometry(.55,1,1,16,10,true);
+plumeGeo.translate(0,-.5,0);
+function jets(g){
+ if(g.userData.rangeJets)return g.userData.rangeJets;
+ const list=[];
+ for(const st of g.userData.stages||[]){
+ const bells=[];for(const part of st.obj)part.traverse(o=>{if(o.userData.exit14)bells.push(o)});
+ for(const bell of bells){
+ const {re,len}=bell.userData.exit14;
+ if((g.userData.key==='saturn5'&&st.id==='s2'&&re<.5)||(g.userData.key==='shuttle'&&st.id==='pay'&&re<1))continue;
+ const mat=new T.ShaderMaterial({uniforms:{time:{value:0},spread:{value:0},outer:{value:new T.Color()},hot:{value:new T.Color()},strength:{value:1}},
+ transparent:true,depthWrite:false,side:T.DoubleSide,blending:T.NormalBlending,
+ vertexShader:`varying vec2 v;uniform float time,spread;
+ void main(){v=uv;vec3 p=position;float t=1.-uv.y;
+ float r=(1.+spread*t)*(1.-.43*t*t)*(1.+.08*sin(t*34.-time)*t+.06*sin(uv.x*31.416+t*13.+time)*t);
+ p.xz*=r;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
+ fragmentShader:`varying vec2 v;uniform vec3 hot,outer;uniform float time,strength;
+ void main(){float t=1.-v.y;float wave=.5+.5*sin(44.*t-time*.25);
+ float a=pow(1.-t,1.25)*strength*(.75+.22*wave+.03*sin(31.416*v.x+time));
+ gl_FragColor=vec4(mix(hot,outer,smoothstep(.01,.42,t)),a);}`});
+ const jet=new T.Mesh(plumeGeo,mat);jet.position.y=-len;jet.visible=false;jet.frustumCulled=false;bell.add(jet);
+ list.push({jet,id:st.id,re,center:Math.hypot(bell.position.x,bell.position.z)<.01});
+ }
+ }
+ return g.userData.rangeJets=list;
+}
+function fire(g,burn,t,h){
+ let i=0;for(const {jet,id,re,center} of jets(g)){
+ const f=burn.find(a=>a[0]===id);
+ jet.visible=!!f;
+ if(play?.L.id==='apollo13'&&id==='s2'&&center&&t>=330.64)jet.visible=false;
+ if(!jet.visible)continue;
+ const [,code,start,end]=f,c=prop[code],u=jet.material.uniforms;
+ const thick=Math.min(5,Math.max(0,h)/12),ramp=Math.min(1,(t-start)*2,(end-t)*3);
+ u.time.value=(t%500)*39+i++*1.17;u.spread.value=.56+thick;
+ u.hot.value.set(c[2]);u.outer.value.set(c[1]);u.strength.value=c[3]*ramp/(1+thick*.15);
+ jet.scale.set(re*1.72,re*(code==='s'?30:20)*(.97+.045*Math.sin(t*25+i))*ramp,re*1.72);
+ }
+}
+const style=document.createElement('style');style.textContent=`
+#range14{position:fixed;inset:0;z-index:120;pointer-events:none;color:#ecf7ff;font:14px/1.45 system-ui}
+#range14 .plate{position:absolute;background:linear-gradient(125deg,#051222f5,#0c2334e8);border:1px solid #41637a;border-radius:16px;padding:13px;pointer-events:auto;box-shadow:0 9px 40px #0004}
+#range14 .tele{left:14px;top:14px;max-width:min(338px,88vw);max-height:36vh;overflow:auto}
+#range14 .deck{bottom:max(10px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(820px,95vw);box-sizing:border-box}
+#range14 small{font:600 11px/1.4 system-ui;letter-spacing:1.3px;color:#8ae1d5;text-transform:uppercase}
+#range14 h2{font-size:20px;margin:3px 0}
+#range14 .readout{font:600 14px/1.6 ui-monospace,monospace;color:#ffd094}
+#range14 a{color:#a0dcff}
+#range14 input{width:100%;accent-color:#75e7d0}
+#range14 .keys{display:flex;flex-wrap:wrap;gap:5px}
+#range14 button,#range14 select{min-height:36px;flex:1 0 auto;padding:4px 9px;background:#132a41;color:#deedff;font:600 13px system-ui;border:1px solid #4b6a86;border-radius:9px}
+#range14 button.on{color:#072439;background:#86ead6;text-shadow:none}
+#range14 summary{cursor:pointer;color:#a9cee9}
+body.replay14 #dock,body.replay14 #panel,body.replay14 #hud,body.replay14 #atlasLaunch,body.replay14 #menuBtn,body.replay14 #tip,body.replay14 #ring,body.replay14 #reticle,body.replay14 #gateHud12,body.replay14 #wx9fx,body.replay14 #wx9,body.replay14 #wx9L,body.replay14 #wx9Cr,body.replay14 #wx9Card,body.replay14 #zoom,body.replay14 .lbl,body.replay14 #help9,body.replay14 #feel9{display:none!important}
+body.replay14 #c{pointer-events:none}
+@media(max-width:620px),(max-height:475px){#range14 .plate{padding:8px}#range14 .tele{top:5px;left:5px;font-size:12px;max-height:28vh}#range14 h2{font-size:15px}#range14 .readout{font-size:11px}#range14 button,#range14 select{font-size:12px;padding:3px 6px;min-height:32px}}
+`;document.head.append(style);
+const panel=document.createElement('div');panel.id='range14';panel.hidden=true;document.body.append(panel);
+const field=q=>panel.querySelector(q);
+document.addEventListener('click',e=>{const b=e.target.closest('[data-watch14]');if(b){e.stopPropagation();start(launchById[b.dataset.watch14])}},true);
+const sourceSite=L=>LSITES[L.sk];
+const decode=s=>String(s||'').replaceAll('&amp;','&').replaceAll('&#39;',"'").replaceAll('&quot;','"');
+let search='',only=false,refresh=null;
+document.addEventListener('launch-update14',()=>queueMicrotask(()=>refresh?.()));
+function catalog(main){
+ main.innerHTML='<small>Flight archive</small><h2>Watch a launch</h2><div class="line"><input type="search" aria-label="Search launches" placeholder="Mission, date, rocket, site or agency"><label><input type="checkbox"> Mission profiles only</label></div><p id="launchCount14"></p><div class="cards" id="launchResults14"></div>';
+ const input=main.querySelector('input'),check=main.querySelector('[type=checkbox]'),list=main.querySelector('#launchResults14');
+ input.value=search;check.checked=only;let count=30;
+ function draw(){
+ const words=search.trim().toLowerCase().split(/\s+/);
+ const found=launches.filter(L=>(!only||L.fl)&&words.every(w=>launchHay(L).toLowerCase().includes(w))).sort((a,b)=>Number(!!b.fl)-Number(!!a.fl)||b.t-a.t);
+ main.querySelector('#launchCount14').textContent=found.length+' of '+launches.length+' catalog launches · '+found.filter(l=>l.fl).length+' with flight profiles. Other records use a clearly marked illustrative ascent. Sites may be approximate.';
+ list.innerHTML=found.slice(0,count).map(L=>'<button class="tile" data-lid="'+esc(L.id)+'"><small>'+L.date+' · '+(L.fl?'Mission profile':'Illustration')+'</small><b>'+esc(decode(L.name))+'</b>'+esc(decode(L.rocket||'Vehicle unlisted'))+'<div>'+esc(decode(L.siteTxt||sourceSite(L)?.[2]||'Site unavailable'))+'</div></button>').join('')+(found.length>count?'<button data-more>More launches ↓</button>':'');
+ }
+ refresh=()=>{if(list.isConnected)draw()};
+ input.oninput=check.onchange=()=>{search=input.value;only=check.checked;count=30;draw()};
+ list.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.hasAttribute('data-more')){count+=45;draw();return}start(launchById[b.dataset.lid])};draw();
+}
+
+function apollo14(P){
+ const g=P.g,H=g.userData.height,sm=g.userData.stages.find(s=>s.id==='pay').obj[0];
+ // Reference the engine mount in the original stack rather than the tip of the tower.
+ let engine;sm.traverse(o=>{if(o.userData.exit14)engine=o});
+ const y=engine.position.y-.2,alloy=mat(0xa7b1ba,.36,.56),black=mat(0x152336),foil=mat(0xe3a53f,.44,.55),white=mat(0xe9ebed);
+ const box=(a,w,h,d,x,y,z,m)=>mesh(a,new T.BoxGeometry(w,h,d),m,x,y,z);
+ const capsule=mesh(sm,new T.CylinderGeometry(.55,1.94,3.2,48),alloy,0,y+6.3,0);
+ cyl(sm,.56,.35,y+8.06,alloy);cyl(sm,.38,.27,y+8.36,black);
+ for(let j=0;j<5;j++){
+ const panel=new T.Group();panel.rotation.y=(j-2)*.72;sm.add(panel);
+ const window=box(panel,.36,.32,.055,0,y+6.1,1.356,black);window.rotation.x=-.4;
+ }
+ for(let j=0;j<6;j++){
+ const bay=new T.Group();bay.rotation.y=j*Math.PI/3;sm.add(bay);
+ box(bay,.035,4.45,.026,0,y+2.4,1.955,alloy);
+ }
+ if(P.L.id!=='apollo11')return;
+ const lander=new T.Group();g.add(lander);
+ mesh(lander,new T.CylinderGeometry(2.05,2.05,1.8,8),foil,0,.92,0);
+ mesh(lander,new T.CylinderGeometry(.25,.7,1,18),black,0,-.44,0);
+ box(lander,2.3,1.7,2.5,0,2.73,0,alloy);
+ mesh(lander,new T.CylinderGeometry(1.14,1.14,1.65,10),white,0,2.93,1.04).rotation.x=Math.PI/2;
+ for(const sign of [-1,1]){
+ box(lander,.42,.44,.05,sign*.41,3.25,1.88,black);
+ mesh(lander,new T.SphereGeometry(.69,16,10),alloy,sign*1.31,2.78,-.12);
+ box(lander,.63,.93,.87,sign*1.3,2.37,-.55,black);
+ }
+ cyl(lander,.53,.75,3.98,white);
+ const strut=(a,start,end,r,m)=>{
+ const delta=end.clone().sub(start),beam=cyl(a,r,delta.length(),0,m);
+ beam.position.copy(start).lerp(end,.5);beam.quaternion.setFromUnitVectors(vec(0,1,0),delta.normalize());
+ };
+ for(let i=0;i<4;i++){
+ const leg=new T.Group();leg.rotation.y=i*Math.PI/2;lander.add(leg);
+ strut(leg,vec(0,1.7,1.84),vec(0,-.95,2.45),.115,foil);
+ for(const side of [-1,1])strut(leg,vec(side*.8,.28,1.84),vec(0,-.51,2.33),.052,alloy);
+ const foot=cyl(leg,.38,.14,-1,foil);foot.position.z=2.45;
+ }
+ const lower=y-6.8,hub=lower+4.35;
+ const pivot=new T.Group();g.add(pivot);pivot.position.y=y+3;
+ g.remove(sm);pivot.add(sm);
+ P.apollo=t=>{
+ const u=Math.max(0,Math.min(1,(t-11723)/520.7));
+ const turn=Math.max(0,Math.min(1,(u-.15)/.56));
+ const theta=Math.PI*turn*turn*(3-2*turn);
+ const lift=Math.sin(u*Math.PI)*8;
+ lander.position.y=lower;
+ pivot.rotation.z=theta;pivot.position.set(0,(y+3)*(1-u)+(hub+5.49)*u+lift,0);
+ sm.position.y=-y-3;
+ return (t>=15423?hub+2.5:y);
+ };
+}
+function timeline14(L){
+ const events=(L.fl?.ev||[]).filter(v=>Number.isFinite(v[0])).map(v=>v.slice());
+ if(L.id==='apollo11'){
+ const corrections={162:161.63,548:548.22,720:699.33,9856:9856.2};
+ for(const e of events)e[0]=corrections[e[0]]??e[0];
+ events.push([552.2,'S-IVB ignition'],[10203.03,'Translunar injection burn ends'],[11723,'Columbia separates and turns to face Eagle'],[12243.7,'Columbia docks with Eagle'],[15423,'Docked spacecraft leave the S-IVB']);
+ }
+ return events.sort((a,b)=>a[0]-b[0]);
+}
+
+function mat(color,roughness=.7,metalness=.08){return new T.MeshStandardMaterial({color,roughness,metalness})}
+function mesh(parent,geo,m,x=0,y=0,z=0){const o=new T.Mesh(geo,m);o.position.set(x,y,z);parent.add(o);return o}
+const cyl=(g,r,h,y,m)=>mesh(g,new T.CylinderGeometry(r,r,h,32),m,0,y,0);
+function vehicle(L){
+ if(!L.fl&&code14(L)==='falcon9'){
+ const stack=ROCKETS.build('falcon9',{date:L.date});
+ if(!/Crew|Dragon|CRS-|Axiom|Polaris/i.test(L.name)){
+ const payload=stack.userData.stages.find(s=>s.id==='pay');
+ for(const o of payload.obj)stack.remove(o);
+ const shell=new T.Group();stack.add(shell);
+ payload.obj=[shell];payload.label='Payload fairing';
+ const profile=[[1.85,56.4],[2.6,57.85],[2.6,64],[2.52,65.3],[2.2,66.8],[1.65,68.2],[.88,69.5],[.42,69.91],[0,70]];
+ mesh(shell,new T.LatheGeometry(profile.map(([x,y])=>new T.Vector2(x,y)),48),mat(0xf4f5f6),0,0,0);
+ cyl(shell,2.61,.07,57.9,mat(0x485464));stack.userData.height=70;
+ }
+ return stack;
+ }
+ const rk=L.fl?.rk;
+ if(rk&&ROCKETS.LIST[rk])return ROCKETS.build(rk,{variant:L.fl.v,date:L.date});
+ const g=new T.Group(),w=mat(0xdddfe4),b=mat(0x223142);
+ cyl(g,2,39,20,w);cyl(g,2.05,3,28,b);cyl(g,2.25,8,43,w);
+ mesh(g,new T.ConeGeometry(2.25,6,32),w,0,50,0);
+ mesh(g,new T.CylinderGeometry(.65,1.3,1.8,24),b,0,0,0);
+ g.userData.height=53;g.userData.stages=[];return g;
+}
+// Structural detail is parented to each flight stage so it separates with it.
+function details(g){
+ const key=g.userData.key,metal=mat(0x838f9a,.42,.55),pale=mat(0xc4c8cd,.6,.3);
+ const mount=(id,y,r,x=0,z=0,hardware=true)=>{
+ const parent=stage(id);if(!parent)return;const station=new T.Group();station.position.set(x,y,z);parent.add(station);station.userData.exit14={re:r,len:0};
+ if(hardware){mesh(station,new T.CylinderGeometry(r*.35,r,r*1.65,22),metal,0,r*.825,0);cyl(station,r*1.03,.05,0,metal)}
+ };
+ const stage=id=>g.userData.stages.find(s=>s.id===id)?.obj[0];
+ if(key==='atlas551'){mount('s2',31.95,.62,0,0,false);mount('s3',45.65,.38,0,0,false)}
+ if(key==='ariane5')mount('s2',30.3,.98);
+ if(key==='sls')mount('s2',65.5,1.06);
+ if(key==='juno')for(let i=0;i<11;i++)mount('tub',16.3,.065,.4*Math.cos(i*2*Math.PI/11),.4*Math.sin(i*2*Math.PI/11));
+ if(key==='titan3e'){
+ const C=new T.Group();g.add(C);g.userData.stages.push({id:'centaur',obj:[C]});
+ cyl(C,1.52,8.3,35.9,pale);mount('centaur',30.65,.53,-.65);mount('centaur',30.65,.53,.65);
+ const probe=new T.Group();g.add(probe);g.userData.stages.find(x=>x.id==='pay').obj.push(probe);
+ cyl(probe,.92,.59,41.8,mat(0x88734e));cyl(probe,.16,2.3,43,metal);
+ const dish=mesh(probe,new T.SphereGeometry(2.26,40,10,0,Math.PI*2,2.24,Math.PI-2.24),new T.MeshStandardMaterial({color:0xf2eee0,side:T.DoubleSide}),0,45,0);
+ cyl(probe,.11,.35,44.3,metal);
+ }
+ function seam(id,r,heights,m=metal){
+ const group=stage(id);if(!group)return;
+ for(const y of heights){const o=mesh(group,new T.TorusGeometry(r,.014*r,5,56),m,0,y,0);o.rotation.x=Math.PI/2}
+ }
+ if(key==='saturn5'){
+ seam('s1',5,[4.6,17.8,24.6,39.2,41.8],pale);seam('s2',5,[43,47,63,66],pale);seam('s3',3.3,[71,82,85],pale);
+ const base=stage('s1');
+ for(let j=0;j<4;j++){
+ const a=j*Math.PI/2+Math.PI/4;
+ const rail=new T.Group();rail.rotation.y=a;base.add(rail);
+ mesh(rail,new T.BoxGeometry(.12,13,.13),pale,5.025,11.2,0);
+ for(let k=0;k<6;k++)mesh(rail,new T.BoxGeometry(.16,.09,.26),metal,5.05,5.35+k*2.4,0);
+ }
+ }
+ if(key==='starship'){
+ seam('s1',4.51,Array.from({length:36},(_,j)=>3.6+j*1.82),metal);
+ const ship=stage('pay');
+ for(let i=0;i<2;i++){
+ const panel=new T.Group();panel.rotation.y=Math.PI*i;ship.add(panel);
+ mesh(panel,new T.BoxGeometry(.13,13,.19),metal,4.5,81,0);
+ }
+ }
+ if(key==='falcon9'||key==='falconheavy'){
+ seam('s1',1.85,[1.5,15.1,37.4],pale);seam('s2',1.85,[43,54],pale);
+ const core=stage('s1');
+ for(let i=0;i<4;i++){
+ const item=new T.Group();item.rotation.y=i*Math.PI*.5;core.add(item);
+ mesh(item,new T.BoxGeometry(.14,.55,.17),metal,1.88,1.6,0);
+ }
+ }
+ for(const st of g.userData.stages)for(const o of st.obj){o.userData.base14=o.position.y;o.userData.bounds14=new T.Box3().setFromObject(o)}
+}
+function pad(P){
+ const {world,height:H}=P, steel=mat(0x47596b), rail=mat(0xe3a34e),silver=mat(0x9ba9ad),ground=mat(0x425842);
+ const box=(g,x,y,z,w,h,d,m)=>mesh(g,new T.BoxGeometry(w,h,d),m,x,y,z);
+ const site=new T.Group();world.add(site);site.scale.setScalar(H/100);
+ const daylight=P.sun>0;
+ const hemi=new T.HemisphereLight(daylight?0xe1efff:0x9aadcf,0x62646d,daylight?1.3:.62);world.add(hemi);
+ const light=new T.DirectionalLight(0xffebc5,daylight?1.48:.5);light.position.set(-.8,1,1);world.add(light);
+ const sky=new T.Mesh(new T.SphereGeometry(600000,40,24),new T.ShaderMaterial({side:T.BackSide,depthWrite:false,
+ uniforms:{low:{value:new T.Color(daylight?0xb7d8ee:P.sun>-9?0xdd8051:0x253853)},hi:{value:new T.Color(daylight?0x13518b:0x040c21)}},
+ vertexShader:`varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+ fragmentShader:`varying vec3 d;uniform vec3 low,hi;void main(){vec3 v=normalize(d);vec3 col=mix(low,hi,pow(max(v.y,0.),.47));gl_FragColor=vec4(col,1.);
+ #include <encodings_fragment>
+ }`}));
+ world.add(sky);sky.renderOrder=-100;
+ world.fog=new T.FogExp2(daylight?0xb1cee0:0x1a253c,.00011);
+ box(site,0,-1,0,18000,2,18000,ground);box(site,0,.08,0,174,.25,136,mat(0x858787));
+ box(site,0,.18,200,14,.3,325,steel);
+ for(const sign of [-1,1])box(site,sign*8,3,0,8,6,21,steel);
+ box(site,0,6.1,0,24,.9,22,silver);
+ const tx=-19,top=102;
+ const beamGeo=new T.BoxGeometry(1,1,1),parts=[];
+ const truss=(x,y,z,w,h,d,tilt=0)=>{const ob=new T.Object3D();ob.position.set(x,y,z);ob.rotation.z=tilt;ob.scale.set(w,h,d);ob.updateMatrix();parts.push(ob.matrix)};
+ for(const dx of [-5,5])for(const dz of [-5,5])truss(tx+dx,top/2,dz,1,top,1);
+ for(let i=0;i<12;i++){
+ const y=i*8.4;
+ truss(tx,y+1,0,11,.6,11);
+ for(const z of [-5,5])truss(tx,y+5,z,.49,12.4,.5,(i%2?1:-1)*.89);
+ box(site,tx,y+2,5.4,11,.17,.17,rail);
+ }
+ const I=new T.InstancedMesh(beamGeo,steel,parts.length);parts.forEach((m,i)=>I.setMatrixAt(i,m));site.add(I);
+ P.arms=[];
+ for(const y of [32,65,87]){const a=new T.Group();a.position.set(-14,y,0);site.add(a);box(a,4.3,0,0,8.6,1.6,2.5,silver);box(a,4.3,1,1,8.6,.15,.15,rail);P.arms.push(a)}
+ const beacon=mat(0xfc5428);beacon.emissive.set(0xff4217);
+ for(const x of [-44,42]){const t=cyl(site,.43,84,42,silver);t.position.x=x;t.position.z=-29;mesh(site,new T.SphereGeometry(.65,10,6),beacon,x,84,-29)}
+ for(let i=0;i<12;i++){const x=(i%2?1:-1)*(57+i*12);box(site,x,4,-120-i*8,23,8,17,silver)}
+ for(const x of [32,46,60]){const tank=cyl(site,5,18,9,silver);tank.position.x=x;tank.position.z=-48;mesh(site,new T.SphereGeometry(5,20,12),silver,x,18,-48)}
+ P.flash=new T.PointLight(0xffab54,0,H*1.4);world.add(P.flash);
+ P.smoke=[];const c=document.createElement('canvas');c.width=c.height=96;
+ const ctx=c.getContext('2d'),grad=ctx.createRadialGradient(48,48,0,48,48,47);
+ grad.addColorStop(0,'#fff');grad.addColorStop(.57,'#ffffff8f');grad.addColorStop(1,'#ffffff00');ctx.fillStyle=grad;ctx.fillRect(0,0,96,96);
+ const texture=new T.CanvasTexture(c);
+ for(let i=0;i<88;i++){const sprite=new T.Sprite(new T.SpriteMaterial({map:texture,transparent:true,depthWrite:false,color:daylight?0xe5dfd4:0xa6a59e}));site.add(sprite);P.smoke.push(sprite)}
+ P.puff=texture;
+}
+function ground(P,t,s){
+ const {world,cam,root,height:H,site}=P;
+ P.g.position.y=0;const p=root.position;let h=Math.max(0,s.h)*1000;
+ const lat=site[0]*rad,lon=site[1]*rad+SAT.gstime(new Date(clk.ms));
+ const east=vec(-Math.sin(lon),Math.cos(lon),0),up=vec(Math.cos(lat)*Math.cos(lon),Math.cos(lat)*Math.sin(lon),Math.sin(lat)),north=vec().crossVectors(up,east);
+ let eastM=0,northM=0;
+ if(P.R&&t>0){
+ const r=vec(...s.r);
+ const a=Math.min(1,t/65),ease=a*a*(3-2*a);
+ eastM=r.dot(east)*1000*ease;northM=r.dot(north)*1000*ease;
+ h=h*ease+(1-ease)*(.5*P.acc*t*t);
+ }else if(t>0)eastM=0;
+ p.set(eastM,h+H*.10,-northM);root.scale.setScalar(1);for(const [m,n] of P.surfaces)m.bumpScale=n;
+ const along=vec(eastM,0,-northM).normalize();
+ root.quaternion.setFromUnitVectors(vec(0,1,0),vec(0,1,0).addScaledVector(along,Math.min(1.7,Math.pow(Math.max(0,t)/100,1.7))).normalize());
+ cam.position.set(.65*H,Math.max(2,H*.06),H*2.15);
+ const aim=p.clone().addScaledVector(vec(0,1,0).applyQuaternion(root.quaternion),H*.34);
+ cam.fov=Math.max(.025,2*Math.atan(H*1.09/cam.position.distanceTo(aim))/rad);
+ cam.aspect=W/Hscreen14();cam.updateProjectionMatrix();cam.lookAt(aim);
+ for(const a of P.arms)a.rotation.y=-1.48*Math.min(1,Math.max(0,(t+5)/5));
+ const firing=P.burn.length>0,solid=P.burn.some(b=>b[1]==='s');
+ P.flash.position.copy(p);P.flash.intensity=firing?2.8+.4*Math.sin(t*25):0;
+ P.smoke.forEach((o,i)=>{
+ const age=t-i*.116+1.2;
+ o.visible=P.burns.length>0&&age>=0&&age<23&&t<34;
+ if(!o.visible)return;
+ const q=i*2.39996,sz=(solid?11:7)+age*(solid?4:3);
+ o.position.set((i%2?1:-1)*(6+age*5)+Math.sin(q)*age*2,age*(.7+Math.sin(q)*.45)+2,Math.cos(q)*age*3-5);
+ o.scale.set(sz*1.45,sz,1);o.material.opacity=Math.min(1,age)*.52*(1-age/23);
+ });
+ world.fog.density=.00011/(1+h/250);
+ renderer.clear();renderer.render(world,cam);
+}
+const Hscreen14=()=>H;
+
+function end(){
+ const P=play;if(!P)return;play=null;
+ P.root.removeFromParent?.();if(P.root.parent)P.root.parent.remove(P.root);
+ P.world.add(P.root);
+ P.world.traverse(o=>{if(o.geometry&&o.geometry!==plumeGeo&&!o.isSprite)o.geometry.dispose();if(o.material&&!Array.isArray(o.material))o.material.dispose()});
+ P.puff.dispose();panel.hidden=true;panel.innerHTML='';document.body.classList.remove('replay14');
+ selected=null;hideTip();fly.follow=null;fly.anim=null;Object.assign(clk,P.saved.clock);
+ Object.assign(state,{launches:P.saved.launches,models:P.saved.models});
+ if($('#tLaunch'))$('#tLaunch').checked=state.launches;
+ setMode(P.saved.mode);fcam.near=P.saved.near;fcam.fov=P.saved.fov;fcam.updateProjectionMatrix();fcam.position.copy(P.saved.pos);fcam.quaternion.copy(P.saved.rot);fly.pos.copy(P.saved.pos);
+ fly.yaw=P.saved.yaw;fly.pitch=P.saved.pitch;updateFreeBtn();
+}
+const fmt=t=>{let n=Math.floor(Math.abs(t));return (t<0?'T−':'T+')+[Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(x=>String(x).padStart(2,'0')).join(':')};
+const code14=L=>L.fl?.rk||(/^Falcon 9 Block 5/i.test(L.rocket)?'falcon9':null);
+function start(L){
+ if(!L)return;
+ if(XR9.presenting()||SBS9.on){toast('Exit stereo or XR to watch a launch.');return}
+ const site=sourceSite(L);
+ if(!site){toast('This record has no mapped launch site.');return}
+ end();release12();G.stopWatch?.();LF9.auto=null;focusLaunch.tok=(focusLaunch.tok||0)+1;
+ const R=flightOf(L),g=vehicle(L),root=new T.Group(),height=g.userData.height;
+ details(g);root.add(g);
+ if(['sls','shuttle'].includes(g.userData.key))g.rotation.y=1.25;
+ const surfaces=[];
+ g.traverse(o=>{if(o.material?.bumpMap){const m=o.material=o.material.clone();surfaces.push([m,m.bumpScale])}});
+ const world=new T.Scene();world.add(root);
+ const saved={near:fcam.near,fov:fcam.fov,clock:{ms:clk.ms,idx:clk.idx,play:clk.play},mode:state.mode,launches:state.launches,models:state.models,pos:fcam.position.clone(),rot:fcam.quaternion.clone(),yaw:fly.yaw,pitch:fly.pitch};
+ const sun=AE.Horizon(aeT(L.t),new AE.Observer(site[0],site[1],0),...(()=>{const e=AE.Equator('Sun',aeT(L.t),new AE.Observer(site[0],site[1],0),true,true);return [e.ra,e.dec]})(),'normal').altitude;
+ const P=play={surfaces,L,R,site,world,root,g,height,saved,sun,cam:new T.PerspectiveCamera(40,1,.12,850000),known:!!R,
+ acc:({saturn5:2.1,sls:5.6,shuttle:5.3,falcon9:3.7,starship:5.3})[code14(L)]||3.4,
+ burns:schedule(L),burn:[],end:R?R.tEnd:120,auto:true,space:false,last:0,started:performance.now()};
+ P.events=timeline14(L);if(code14(L)==='saturn5')apollo14(P);
+ P.foreground=new T.Scene();
+ P.foreground.add(new T.HemisphereLight(0xddeaff,0x72819c,1.04));
+ P.key=new T.DirectionalLight(0xffedcf,1.18);P.foreground.add(P.key);P.foreground.add(P.key.target);
+ pad(P);
+ if(document.querySelector('#a12')?.open)document.querySelector('#a12').close();
+ setGallery(false);selected=null;hover=null;hideTip();slew=null;gTrack=null;
+ state.launches=true;state.models=true;setMode('sky');clk.ms=L.t-12000;clk.play=true;rateIdx(1);
+ document.body.classList.add('replay14');panel.hidden=false;
+ const src=L.fl?.url14?[L.fl.src,L.fl.url14]:sources[code14(L)];
+ const ref=L.fl?.url14|| (L.page?'https://en.wikipedia.org/wiki/'+encodeURIComponent(L.page.replaceAll(' ','_')):L.ll2?'https://thespacedevs.com/llapi':'https://en.wikipedia.org/wiki/Timeline_of_Solar_System_exploration');
+ const approximate=P.estimated=!L.ll2&&!LAUNCHES.find(a=>a[0]===L.id)?.[9]||L.ll2&&!L.sk.startsWith('ll2:');
+ panel.innerHTML=`<div class="plate tele"><small id="phase14"></small><h2>${esc(decode(L.name))}</h2><div>${esc(decode(L.rocket||'Vehicle unlisted'))} · ${L.date}</div><div class="readout" id="clock14"></div><div id="prop14"></div>
+ <details><summary>Site, accuracy & sources</summary>
+ <p>${esc(decode(L.siteTxt||site[2]))} · ${site[0].toFixed(3)}°, ${site[1].toFixed(3)}°${approximate?' · Agency-based site estimate':''}. ${L.timed?new Date(L.t).toISOString().slice(11,19)+' UTC':'No time recorded · noon UTC used'}.</p>
+ <p>${P.known?'Reconstructed from flight events and interpolated ascent. Engine timing and exhaust appearance are approximations.':P.burns.length?'Representative Falcon 9 configuration and propellant. Two-minute example ascent. Payload shape inferred from mission name.':'No mission profile. Generic vehicle and two-minute vertical ascent illustration only. No engine data inferred.'} Pad structures are illustrative. Solar distances and vehicle size are scaled for visibility. Catalog outcome · ${esc(OUTCOME[L.o]||'Unspecified')}.</p>
+ <p>${esc(L.fl?.note||'')} ${esc(L.fl?.src||'')}</p><a href="${esc(ref)}" target="_blank" rel="noopener noreferrer">Launch record ↗</a> ${src?'<a target="_blank" rel="noopener noreferrer" href="'+src[1]+'">'+src[0]+' ↗</a>':''}
+ </details></div>
+ <div class="plate deck"><small id="event14"></small><input type="range" min="-12" max="${P.end}" step="any" value="-12" aria-label="Seconds from launch">
+ <div class="keys"><button data-r="pause">Pause</button><select aria-label="Simulation rate">${RATES.filter(n=>n>0&&n<=604800).map(n=>'<option value="'+n+'">'+n+'×</option>').join('')}</select><button data-r="next">Next event</button><button data-r="view">Solar view</button><button data-r="replay">Replay</button><button data-r="list">Launches</button><button data-r="end">Exit ×</button></div></div>`;
+ field('select').onchange=e=>rateIdx(+e.target.value);
+ field('input').oninput=e=>{clk.play=false;seek(+e.target.value)};
+ const phaseMenu=document.createElement('select');phaseMenu.setAttribute('aria-label','Jump to mission event');
+ phaseMenu.style.maxWidth='125px';phaseMenu.innerHTML='<option value="">Jump to…</option>'+[[-12,'Countdown'],[0,'Liftoff'],[65,'Solar handoff'],...P.events,[P.end,'End of model']].filter(e=>e[0]<=P.end).sort((a,b)=>a[0]-b[0]).map(e=>'<option value="'+e[0]+'">'+fmt(e[0])+' · '+esc(e[1])+'</option>').join('');
+ phaseMenu.onchange=()=>{if(phaseMenu.value!==''){seek(+phaseMenu.value);phaseMenu.value=''}};
+ field('[data-r=next]').after(phaseMenu);
+ panel.onclick=e=>{
+ const a=e.target.dataset.r;if(!a||!play)return;
+ const t=(clk.ms-L.t)/1000;
+ if(a==='end'||a==='list'){end();if(a==='list')document.getElementById('launchList14').click();return}
+ if(a==='pause'){if(t>=P.end-.001){seek(-12);rateIdx(1);clk.play=true}else clk.play=!clk.play}
+ if(a==='replay'){seek(-12);rateIdx(1);clk.play=true;P.started=performance.now()}
+ if(a==='view'){if(P.space){seek(-12);rateIdx(1);clk.play=true}else{P.auto=false;switchView(true)}}
+ if(a==='next'){const ev=[0,65,...P.events.map(e=>e[0]),P.end].filter(n=>n>t+.1&&n<=P.end).sort((a,b)=>a-b)[0];if(ev!=null)seek(ev);else seek(-12)}
+ };
+}
+function switchView(space){
+ const P=play;if(P.space===space)return;
+ P.space=space;
+ setMode(space?'solar':'sky');fly.follow=null;fly.anim=null;selected=space?P.L:null;hideTip();
+ (space?P.foreground:P.world).add(P.root);
+ if(space){suppress14(P);updateLaunches()}
+}
+function suppress14(P){const M=flModels[P.L.id];if(M){M.root.visible=false;M.fire.visible=false}}
+function seek(t){const P=play;P.auto=true;clk.ms=P.L.t+t*1000;switchView(t>=65)}
+function before(){
+ if(!play)return;const P=play;
+ if(clk.ms>=P.L.t+P.end*1000){clk.ms=P.L.t+P.end*1000;clk.play=false}
+ if(P.auto&&clk.ms>=P.L.t+65000)switchView(true);
+}
+function update(now){
+ if(!play)return;
+ const P=play,{L,R,root,g}=P;
+ const t=Math.min(P.end,(clk.ms-L.t)/1000),s={};
+ if(R)R.at(t,s);else{s.h=.002*Math.max(t,0)**2;s.phase='asc'}
+ P.burn=P.burns.filter(b=>t>=b[2]&&t<b[3]);
+ fire(g,P.burn,t,s.h);
+ if(R){
+ const drops=flDrops(L,R);
+ for(const st of g.userData.stages){
+ const exact=L.id==='apollo11'?{sla:11723,s3:15423,s1:161.63,s2:548.22}:L.id==='apollo8'?{sla:drops.s3}:{};
+ const elapsed=t-(exact[st.id]??(st.id==='centaur'?R.tIns+15:(drops[st.id]??Infinity)));
+ for(const o of st.obj){o.visible=elapsed<12;o.position.y=o.userData.base14-(elapsed>0?elapsed*elapsed*2:0)}
+ }
+ }
+ const hub=P.apollo?.(t);
+ if(P.space){
+ for(const q of [...lFlash,...lAsc,...lPath,lHeads,gFlash])q.visible=false;
+ suppress14(P);
+ const earth=bodyByKey.earth,axis=vec(),r=vec(),pos=vec();
+ if(R){flScene(s.r,pos);flDir(s.dir||s.r,axis);flDir(s.r,r)}
+ else{siteWorld(L.sk,pos,r);axis.copy(r);pos.addScaledVector(r,earth.disp*s.h/6378)}
+ const side=vec().crossVectors(axis,r);if(side.lengthSq()<1e-6)side.crossVectors(axis,vec(0,1,0));if(side.lengthSq()<1e-6)side.set(1,0,0);side.normalize();
+ const dist=Math.max(earth.disp*.11,pos.distanceTo(earth.pos)*.048,2e-7);
+ const eye=pos.clone().addScaledVector(side,dist).addScaledVector(r,t<180?.015*dist:.22*dist);
+ if(L.fl?.dep?.to==='moon'&&t>P.end*.75){
+ const moon=bodyByKey.moon,back=pos.clone().sub(moon.pos);
+ if(back.lengthSq()>1e-14){
+ const q=Math.min(1,(t/P.end-.75)*5);
+ eye.lerp(pos.clone().addScaledVector(back.normalize(),dist).addScaledVector(side,dist*.18),q);
+ }
+ }
+ const exposed=g.userData.stages.filter(st=>st.obj.length&&st.obj[0].visible&&st.obj[0].position.y===st.obj[0].userData.base14);
+ const free=P.R&&t>P.R.tIns&&exposed.every(st=>['pay','sla','nose','les'].includes(st.id));
+ const payload=g.userData.pay9;
+ if(payload?.kind==='webb')webbPose(payload.obj.userData.webb,webbState(L,clk.ms));
+ const size=free&&P.apollo?19:free?Math.min(P.height,Math.max(P.height*.12,payload?.size||P.height*.32)):P.height;
+ const scale=dist*.44/size;
+ root.scale.setScalar(scale);
+ for(const [m,n] of P.surfaces)m.bumpScale=n*scale;
+ orientModel(root,pos,axis,r);
+ const target=pos.clone().addScaledVector(axis,scale*size*.36);
+ g.position.y=0;
+ if(free){
+ if(hub!=null)g.position.y=-hub;else if(payload)g.position.y=-payload.y;
+ else{
+ let box=new T.Box3();for(const st of exposed)for(const o of st.obj){if(!o.userData.bounds14)continue;box.union(o.userData.bounds14)}
+ if(!box.isEmpty())g.position.y=-(box.max.y+box.min.y)*.5;
+ }
+ target.copy(pos);
+ }
+ P.key.position.copy(eye).addScaledVector(axis,dist*.6).addScaledVector(r,dist);P.key.target.position.copy(pos);fcam.position.copy(eye);fcam.quaternion.setFromRotationMatrix(new T.Matrix4().lookAt(eye,target,axis));
+ fcam.near=Math.max(1e-11,dist*.002);fcam.updateProjectionMatrix();fcam.updateMatrixWorld();
+ }
+ if(P.known&&t>=0&&t<65&&!P.space){const a=t/65;const e=a*a*(3-2*a);s.h=s.h*e+(1-e)*.0005*P.acc*t*t}
+ if(now-P.last<60&&clk.play)return;
+ P.last=now;
+ const done=t>=P.end-.001;
+ field('#phase14').textContent=(P.known?'Reconstruction':'Illustration')+' / '+(P.space?'Solar chase':(P.estimated?'Estimated site · ':'Ground · ')+P.site[2]);
+ field('#clock14').textContent=fmt(t)+(t>=0?'  ·  '+(s.h<1?Math.round(Math.max(0,s.h||0)*1000)+' m':s.h.toLocaleString('en-US',{maximumFractionDigits:1})+' km'):'');
+ field('#prop14').textContent=P.burn.length?[...new Set(P.burn.map(b=>prop[b[1]][0]))].join(' + '):!P.burns.length&&!P.known?'Fuel unknown · example ascent':t<0?'Awaiting ignition':'No modeled burn';
+ const ev=P.events.filter(e=>e[0]<=t).at(-1);
+ field('#event14').textContent=done?(P.known?'End of flight model · '+(L.fl.arrTxt||L.name):'Illustration complete · no trajectory data'):t<0?'Countdown · '+(P.auto?'Auto handoff at T+65 s':'Solar view'):ev?(ev[3]?'≈ ':'')+ev[1]:t<65?'Liftoff · automatic solar handoff at T+65 s':'Ascent';
+ field('input').value=t;field('select').value=String(RATES[clk.idx]);
+ field('[data-r=pause]').textContent=done?'Restart':clk.play?'Pause':'Play';
+ field('[data-r=view]').textContent=P.space?'Back to pad':'Solar view';
+}
+function draw(){
+ if(!play)return;
+ if(play.space){renderer.clearDepth();renderer.render(play.foreground,fcam);return}
+ const P=play,t=(clk.ms-P.L.t)/1000,s={h:.002*Math.max(t,0)**2};
+ if(P.R)P.R.at(t,s);
+ ground(P,t,s);
+}
+window.addEventListener('keydown',e=>{if(!play)return;if(e.code==='Escape'){end();e.stopImmediatePropagation()}else if(e.code==='Space'&&!e.target.closest('button,input,select')){e.preventDefault();e.stopImmediatePropagation();field('[data-r=pause]').click()}},true);
+function afterModels(){
+ if(!play?.space)return;
+ suppress14(play);
+ for(const q of [...lFlash,...lAsc,...lPath,lHeads,gFlash])q.visible=false;
+}
+return {catalog,start,update,before,draw,end,afterModels,get active(){return play}};
+})();
+
+
 // Camera lock. A single click follows at the current range. A second direction
 // defines the horizontal axis. Solar pairs use a transported viewing normal.
 var pair12=null,lastBody12=null;
@@ -29480,7 +30014,7 @@ route.hidden=true;launch.textContent='✧  Atlas';
 dlg.setAttribute('aria-label','Universe Atlas');
 const btn=(id,label,c='')=>`<button data-a="${H(id)}" class="${c}">${label}</button>`;
 dlg.innerHTML=`<header><div><small>Universe Explorer &nbsp; / &nbsp; 13</small><strong style="font-size:21px">✧ &nbsp;Star atlas</strong></div>${btn('close','Close ×')}</header><nav></nav><main></main>`;
-const $a=s=>dlg.querySelector(s),main=$a('main'),tabs=['Explore','Journeys','Signals','Star field','Glasses','Credits','Gates'];
+const $a=s=>dlg.querySelector(s),main=$a('main'),tabs=['Explore','Journeys','Signals','Star field','Glasses','Credits','Gates','Launches'];
 let tab=0,q='',medium='',filter='',limit=36,detail=null,lastScroll=0,starTimer,voice=false,trip=null;
 let saved=[];try{saved=JSON.parse(localStorage.getItem('atlas12pins')||'[]')}catch{}
 const norm=s=>s.replaceAll('_',' ');
@@ -29489,10 +30023,11 @@ function open(t=tab){
  clearInterval(starTimer);tab=t;
  $a('nav').innerHTML=tabs.map((s,i)=>btn('tab'+i,s,t===i?'on':'')).join('');
  main.scrollTop=0;
- [explore,journeys,signals,field,glasses,creditPage,gates][t]();
+ [explore,journeys,signals,field,glasses,creditPage,gates,()=>Range14.catalog(main)][t]();
 }
 launch.onclick=()=>open();
-const pb=document.createElement('button');pb.className='act';pb.textContent='✧  Star atlas • Glasses check';pb.onclick=()=>open(0);$('#panel').querySelector('.ph').after(pb);
+const launchList14=document.createElement('button');launchList14.id='launchList14';launchList14.className='act';launchList14.textContent='Watch a launch';launchList14.onclick=()=>open(tabs.indexOf('Launches'));
+const pb=document.createElement('button');pb.className='act';pb.textContent='✧  Star atlas • Glasses check';pb.onclick=()=>open(0);$('#panel').querySelector('.ph').after(pb,launchList14);
 dlg.onclose=()=>{clearInterval(starTimer);practice=false};
 dlg.addEventListener('keydown',e=>e.stopPropagation());
 const origTip=tipHTML;
@@ -29838,7 +30373,7 @@ dlg.addEventListener('click',action);route.addEventListener('click',action);
 })();
 
 
-window.__explorer={solar,renderer,clk,spots,spotBy,setGallery:o=>setGallery(o),renderGallery:()=>renderGallery(),setTab:t=>setTab(t),state,stars,cons,dsos,bodies,comets,crafts,eventsAll,focus,camera,fcam,fly,clk,setMode,updateEphemeris,planetEcl,Tof,cometEcl,craftEcl,flyTo,regionList,rg,kuiper,oortPts,dolly,launches,launchById,updateLaunches,gcatCount,lFlash,lPath,lHeads,gFlash,satSet,satGet,updateSats,pickSat,satDisp,getSatPts:()=>satPts,satScene,satLine,satActive:()=>satActive,mdl,JWST,updateModels,MODELS,flares,flareById,updateFlares,getSel:()=>selected,getSizes:()=>osz,getLayout:()=>layout,dashLines,pick,bodyMarks,starPts,sky2:()=>SKY2};   // handy for debugging in the console
+window.__explorer={Range14,solar,renderer,clk,spots,spotBy,setGallery:o=>setGallery(o),renderGallery:()=>renderGallery(),setTab:t=>setTab(t),state,stars,cons,dsos,bodies,comets,crafts,eventsAll,focus,camera,fcam,fly,clk,setMode,updateEphemeris,planetEcl,Tof,cometEcl,craftEcl,flyTo,regionList,rg,kuiper,oortPts,dolly,launches,launchById,updateLaunches,gcatCount,lFlash,lPath,lHeads,gFlash,satSet,satGet,updateSats,pickSat,satDisp,getSatPts:()=>satPts,satScene,satLine,satActive:()=>satActive,mdl,JWST,updateModels,MODELS,flares,flareById,updateFlares,getSel:()=>selected,getSizes:()=>osz,getLayout:()=>layout,dashLines,pick,bodyMarks,starPts,sky2:()=>SKY2};   // handy for debugging in the console
 }
 
 if(typeof THREE==='undefined') showErr('The 3D library could not load. Check your connection and reload the page.');

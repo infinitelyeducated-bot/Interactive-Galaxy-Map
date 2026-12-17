@@ -22224,7 +22224,7 @@ const ORB_CATS=[['t','Space stations','#ffffff'],['s','Starlink','#86b4ff'],['m'
   ['g','Geostationary satellites','#ffd27a'],['o','Other satellites','#9ff3e0'],['d','Debris from four break-ups','#ff8f7f']];
 const ORB_NAME=Object.fromEntries(ORB_CATS.map(c=>[c[0],c[1]]));
 const DEB_NAME={d1:'Fengyun-1C debris (2007 anti-satellite test)',d2:'Cosmos 2251 debris (2009 collision)',d3:'Iridium 33 debris (2009 collision)',d4:'Cosmos 1408 debris (2021 anti-satellite test)'};
-const SAT_SRC={snap:'the snapshot built into this file, read from a GitHub mirror of CelesTrak on 11 Dec 2026',ct:'CelesTrak, fetched when this page opened',gh:'a GitHub mirror of CelesTrak, fetched when this page opened'};
+const SAT_SRC={snap:'the snapshot built into this file, read from a GitHub mirror of CelesTrak on 11 Dec 2026',ct:'CelesTrak, fetched when this page opened',gh:'a GitHub mirror of CelesTrak, fetched when this page opened',site:'this site’s own copy of CelesTrak, refreshed every day by a scheduled job, fetched when this page opened'};
 const satSet={src:'snap',fetched:Date.parse(TLE_SNAP.fetched+'T00:00:00Z'),recs:TLE_SNAP.data.split('\n'),parsed:0,list:[],byId:{},ready:false};
 const RE_KM=6378.137;
 const SAT_FRIENDLY={'25544':'International Space Station (ISS)','48274':'Tiangong space station','20580':'Hubble Space Telescope','25867':'Chandra X-ray Observatory','60133':'GOES 19 weather satellite'};
@@ -22253,7 +22253,7 @@ async function fetchSats(){
   try{ const c=JSON.parse(localStorage.getItem(SAT_CACHE)||'null'); if(c&&Date.now()-c.at<2*3600000&&c.recs&&c.recs.length>1000){ useRecs(c.recs,c.src,c.at); satFetchState='done'; return; } }catch(e){}
   const get=async(url)=>{ const ctl=typeof AbortController!=='undefined'?new AbortController():null, to=setTimeout(()=>ctl&&ctl.abort(),12000);
     try{ const r=await fetch(url,ctl?{signal:ctl.signal}:{}); if(!r.ok) throw new Error(r.status); return await r.text(); } finally{ clearTimeout(to); } };
-  for(const [src,base] of [['ct',g=>'https://celestrak.org/NORAD/elements/gp.php?GROUP='+g+'&FORMAT=tle'],['gh',g=>'https://raw.githubusercontent.com/satvisorcom/satvisor-data/HEAD/celestrak/tle/'+g+'.tle']]){
+  for(const [src,base] of [['ct',g=>'https://celestrak.org/NORAD/elements/gp.php?GROUP='+g+'&FORMAT=tle'],['site',g=>'data/sats/'+g+'.tle'],['gh',g=>'https://raw.githubusercontent.com/satvisorcom/satvisor-data/HEAD/celestrak/tle/'+g+'.tle']]){
     try{ const texts=await Promise.all(SAT_GROUPS.map(([g])=>get(base(g))));
       const seen=new Set(), recs=[];
       texts.forEach((t,i)=>{ for(const r of tleToRecs(t,SAT_GROUPS[i][1])){ const id=r.slice(0,5); if(seen.has(id)) continue; seen.add(id); recs.push(r); } });
@@ -28447,6 +28447,626 @@ document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closes
 SKY2.sf={ficOpenPlace,ficListAt,ficSrcItems,fMed,get ficOnly(){ return ficOnly; }};
 /* a fly-to starts no later than the last drawn frame, so a slow click (like opening a big list) can't push the zoom past its limits */
 { const _s=slewTo; slewTo=function(){ const r=_s.apply(this,arguments); if(slew&&isFinite(last)&&slew.t0>last) slew.t0=last; return r; }; }
+
+/* ---------- v14 weather: real clouds, radar, warnings, wind, temperature and storm paths, live and from the past ----------
+   Luke asked for all three kinds of weather plus history: on the day of a recorded storm, Earth shows that storm as it was;
+   from the ground, the storm's rain, snow, lightning and low clouds show along the horizon without covering the open sky.
+   Every layer is its own switch under Settings > Weather, and every picture and number cites its source with a link.
+   Sources (all free; each is fetched by your browser only while its switch is on):
+   - Clouds and the whole-Earth photo: NASA GIBS daily true-colour mosaics (VIIRS from 24 Nov 2015, MODIS Terra from 24 Feb 2000,
+     MODIS Aqua from 4 Jul 2002). Before 2000 and for the next 16 days, clouds are drawn from the hourly cloud cover in
+     Open-Meteo (ERA5 reanalysis back to 1940, forecasts ahead).
+   - US radar: Iowa Environmental Mesonet composites of NOAA NEXRAD (every 5 minutes, back to 1995).
+   - US warnings and watches: NWS api.weather.gov now; the Iowa Environmental Mesonet archive of NWS warnings for past dates.
+   - Wind and temperature worldwide, and the weather at your spot: Open-Meteo (CC BY 4.0), ERA5 from Copernicus for the past.
+   - The NWS forecast for your spot in the US, when the clock is near now.
+   - Hurricanes, typhoons and cyclones: NOAA IBTrACS v04r01, trimmed into wx/storms/ on this site by a scheduled GitHub job
+     three times a week (tools/build_storms.py). Nothing here needs upkeep by hand. */
+const WX={K:'ue-wx9', on:true, fxK:1, src:{}, st:{}, err:{}, busy:{}, want:{}, have:{}, since:{}, t:0, cr:''};
+const WXL=[
+  {id:'clouds', name:'Real clouds from satellites', def:true,  note:'Daily pictures from NASA satellites. Before 2000 and in the next 16 days, drawn from hourly cloud cover.'},
+  {id:'photo',  name:'Real satellite photo of the whole Earth', def:false, note:'The day\'s real colours of land, sea, ice and cloud (from 24 Feb 2000). Gaps between satellite passes show the painted map.'},
+  {id:'radar',  name:'US weather radar', def:false, note:'Rain and snow seen by NOAA\'s radars, every 5 minutes, back to 1995.'},
+  {id:'alerts', name:'US warnings and watches', def:true, note:'Tornado, storm, flood, winter and heat warnings from the National Weather Service, now and back to about 2005.'},
+  {id:'temp',   name:'Temperature colours, worldwide', def:false, note:'Blue is cold, red is hot, hour by hour, back to 1940.'},
+  {id:'wind',   name:'Moving wind, worldwide', def:false, note:'Streaks follow the wind near the ground. Faster wind is brighter. Storms spin in the right direction.'},
+  {id:'storms', name:'Hurricane and typhoon paths', def:true, note:'Every recorded tropical storm since the 1840s. The path so far is bright, the path still to come is faint.'},
+  {id:'fx',     name:'Rain, snow, lightning and low clouds in the ground view', def:true, note:'Only along the horizon and below it, so the sky stays open.'},
+  {id:'here',   name:'Weather where you are (a small card)', def:true, note:'In the sky view: the weather at your place for the time on the clock, with any warnings.'}];
+(()=>{ try{ const s=JSON.parse(localStorage.getItem(WX.K)||'null'); if(s){ if('on' in s) WX.on=!!s.on; if(isFinite(s.fxK)) WX.fxK=+s.fxK; for(const L of WXL) if(s.l&&L.id in s.l) L.on=!!s.l[L.id]; } }catch(e){}
+  for(const L of WXL) if(L.on===undefined) L.on=L.def; })();
+const wxL=id=>WX.on&&WXL.find(L=>L.id===id).on;
+const wxSave=()=>{ try{ localStorage.setItem(WX.K,JSON.stringify({on:WX.on,fxK:WX.fxK,l:Object.fromEntries(WXL.map(L=>[L.id,L.on]))})); }catch(e){} };
+const WXS={
+  gibs:['NASA GIBS daily true-colour mosaics','https://nasa-gibs.github.io/gibs-api-docs/'],
+  wv:['NASA Worldview','https://worldview.earthdata.nasa.gov/'],
+  om:['Open-Meteo (CC BY 4.0)','https://open-meteo.com/'],
+  era5:['ERA5 reanalysis, Copernicus Climate Change Service','https://doi.org/10.24381/cds.adbb2d47'],
+  nws:['National Weather Service API','https://www.weather.gov/documentation/services-web-api'],
+  nwsA:['NWS alerts','https://alerts.weather.gov/'],
+  iem:['Iowa Environmental Mesonet, Iowa State University','https://mesonet.agron.iastate.edu/'],
+  iemV:['IEM archive of NWS warnings (VTEC)','https://mesonet.agron.iastate.edu/vtec/'],
+  nexrad:['NOAA NEXRAD weather radar','https://www.ncei.noaa.gov/products/radar/next-generation-weather-radar'],
+  ib:['NOAA IBTrACS v04r01','https://www.ncei.noaa.gov/products/international-best-track-archive'],
+  ibK:['Knapp et al. 2010','https://doi.org/10.1175/2009BAMS2755.1'],
+  ibG:['Gahtan et al. 2024','https://doi.org/10.25921/82ty-9e16'],
+  ss:['Saffir-Simpson scale (NOAA NHC)','https://www.nhc.noaa.gov/aboutsshws.php'],
+  wmo:['WMO weather codes (Open-Meteo table)','https://open-meteo.com/en/docs']};
+const wxA=k=>`<a href="${WXS[k][1]}" target="_blank" rel="noopener">${WXS[k][0]}</a>`;
+const wxEsc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const WX_PREV='This preview page blocks lookups from other websites, so live weather cannot load here. It is built to work on the live site.';
+const wxBlocked=()=>typeof map9Blocked==='function'?map9Blocked():false;
+const DAYMS=86400000, ymd=ms=>new Date(ms).toISOString().slice(0,10), dayOf=ms=>Math.floor(ms/DAYMS)*DAYMS;
+const T_GIBS={viirs:Date.UTC(2015,10,24), terra:Date.UTC(2000,1,24), aqua:Date.UTC(2002,6,4)}, T_ERA5=Date.UTC(1940,0,1);
+async function wxGet(url,ms){ if(typeof fetch!=='function') throw new Error('no fetch');
+  const ctl=typeof AbortController!=='undefined'?new AbortController():null, to=setTimeout(()=>ctl&&ctl.abort(),ms||25000);
+  try{ const r=await fetch(url,ctl?{signal:ctl.signal,headers:{Accept:'application/geo+json, application/json'}}:{}); if(!r.ok) throw new Error(r.status===429?'too many requests in a short time, so it waits a little':'HTTP '+r.status); return await r.json(); } finally{ clearTimeout(to); } }
+const wxImg=(url,ms)=>new Promise((res,rej)=>{ if(typeof Image==='undefined') return rej(new Error('no images'));
+  const im=new Image(), to=setTimeout(()=>{ im.onload=im.onerror=null; rej(new Error('timeout')); },ms||60000);
+  im.crossOrigin='anonymous'; im.decoding='async'; im.onload=()=>{ clearTimeout(to); res(im); }; im.onerror=()=>{ clearTimeout(to); rej(new Error('load')); }; im.src=url; });
+const wxCanvas=(w,h)=>{ const c=document.createElement('canvas'); c.width=w; c.height=h; return c; };
+const wxPix=(g,w,h)=>{ try{ const d=g.getImageData(0,0,w,h); return d&&d.data&&d.data.length===w*h*4?d:null; }catch(e){ return null; } };
+const wxNewPix=(g,w,h)=>{ try{ const d=g.createImageData(w,h); if(d&&d.data) return d; }catch(e){} return null; };
+const wxTex=c=>{ const t=new THREE.CanvasTexture(c); t.anisotropy=4; return t; };
+/* lat/lon to the Earth mesh's own frame (the same frame as the launch pads) */
+const wxLocal=(lat,lon,r,out)=>{ const la=lat*D2R, lo=lon*D2R; return (out||new V3()).set(Math.cos(lo)*Math.cos(la)*r,Math.sin(la)*r,-Math.sin(lo)*Math.cos(la)*r); };
+/* a piece of a sphere that covers a lon/lat box, with the picture's top row in the north */
+function wxPatch(r,lon0,lon1,lat0,lat1,ws,hs){ const g=new THREE.SphereGeometry(r,ws||64,hs||32,(lon0+180)*D2R,(lon1-lon0)*D2R,(90-lat1)*D2R,(lat1-lat0)*D2R); return g; }
+function wxMesh(geo,order,opts){ const m=new THREE.Mesh(geo,new THREE.MeshBasicMaterial(Object.assign({transparent:true,depthWrite:false},opts||{}))); m.renderOrder=order||1; m.visible=false; bodyByKey.earth.mesh.add(m); return m; }
+function wxStatus(id,t){ WX.st[id]=t; const el=document.getElementById('wx9S_'+id); if(el) el.textContent=t||''; }
+/* a layer loads when what it needs (its key) has stayed the same for a moment, so dragging the clock does not fire off downloads */
+function wxWant(id,key,load,hold){
+  if(!key){ WX.want[id]=''; return; }
+  if(WX.want[id]!==key){ WX.want[id]=key; WX.since[id]=performance.now(); return; }
+  if(WX.have[id]===key||WX.busy[id]||performance.now()-WX.since[id]<(hold||1500)) return;
+  if(WX.err[id]&&WX.err[id].key===key&&performance.now()-WX.err[id].t<120000) return;   // a failed load is tried again after two minutes
+  WX.busy[id]=true;
+  Promise.resolve().then(()=>load(key)).then(ok=>{ WX.busy[id]=false; if(ok!==false){ WX.have[id]=key; delete WX.err[id]; } else WX.err[id]={key,t:performance.now()}; })
+    .catch(e=>{ WX.busy[id]=false; WX.err[id]={key,t:performance.now()}; wxStatus(id,wxBlocked()?WX_PREV:'Could not load: '+(e&&e.message||e)+'. It will try again.'); }); }
+const wxLive=()=>Math.abs(clk.ms-Date.now())<3*3600000;
+
+/* ===== Open-Meteo grid: temperature, wind, cloud cover and rain on a 15 x 20 degree grid, a whole day at a time ===== */
+const WXG={lats:[], lons:[], day:'', src:'', d:null};
+for(let la=75;la>=-75;la-=15) WXG.lats.push(la); for(let lo=-180;lo<180;lo+=20) WXG.lons.push(lo);
+function wxApi(dayMs){ const today=dayOf(Date.now());
+  if(dayMs>today+15*DAYMS||dayMs<T_ERA5) return null;
+  if(dayMs>=today-88*DAYMS) return {base:'https://api.open-meteo.com/v1/forecast', src:dayMs>today?'om-fc':'om', era:false};
+  return {base:'https://archive-api.open-meteo.com/v1/archive', src:'era5', era:true}; }
+async function wxGridLoad(key){
+  const [day]=key.split('|'), dms=Date.parse(day+'T00:00:00Z'), api=wxApi(dms); if(!api) return false;
+  const la=[], lo=[]; for(const a of WXG.lats) for(const b of WXG.lons){ la.push(a); lo.push(b); }
+  const ck='ue-wx9g-'+day+'-'+api.src; let arr=null;
+  try{ const c=sessionStorage.getItem(ck); if(c) arr=JSON.parse(c); }catch(e){}
+  if(!arr){ wxStatus('grid','Loading wind and temperature for '+day+'…');
+    const q=`?latitude=${la.join(',')}&longitude=${lo.join(',')}&hourly=temperature_2m,wind_speed_10m,wind_direction_10m,cloud_cover,precipitation&start_date=${day}&end_date=${day}&timezone=GMT&wind_speed_unit=ms`;
+    const j=await wxGet(api.base+q,40000); const list=Array.isArray(j)?j:[j];
+    if(list.length!==la.length) throw new Error('the grid came back incomplete');
+    arr=list.map(p=>{ const h=p.hourly||{}; return [h.temperature_2m,h.wind_speed_10m,h.wind_direction_10m,h.cloud_cover,h.precipitation].map(a=>(a||[]).map(v=>v==null?NaN:+v)); });
+    try{ sessionStorage.setItem(ck,JSON.stringify(arr)); }catch(e){} }
+  WXG.day=day; WXG.src=api.src; WXG.era=api.era; WXG.d=arr; WXG.gen=(WXG.gen||0)+1;
+  wxStatus('grid','Wind and temperature: '+day+(api.era?' (ERA5 reanalysis)':api.src==='om-fc'?' (forecast)':'')+'.'); return true; }
+/* value k (0 temp, 1 speed, 2 direction-from, 3 cloud, 4 rain) at a place and hour, bilinear in space and linear in time */
+const _wxu=[0,0];
+function wxAt(k,lat,lon,hr){ const d=WXG.d; if(!d) return NaN;
+  const nLo=WXG.lons.length, fy=Math.max(0,Math.min(WXG.lats.length-1.0001,(75-lat)/15)), fx=(((lon+180)%360+360)%360)/20;
+  const y0=Math.floor(fy), x0=Math.floor(fx)%nLo, x1=(x0+1)%nLo, ty=fy-y0, tx=fx-Math.floor(fx);
+  const h0=Math.max(0,Math.min(23,Math.floor(hr))), h1=Math.min(23,h0+1), th=Math.max(0,Math.min(1,hr-h0));
+  const g=(y,x)=>{ const a=d[y*nLo+x]; if(!a||!a[k]) return NaN; const v0=a[k][h0], v1=a[k][h1]; return isFinite(v1)?v0+(v1-v0)*th:v0; };
+  if(k===2){ // wind: blend as vectors
+    let u=0,v=0; for(const [y,x,w] of [[y0,x0,(1-ty)*(1-tx)],[y0,x1,(1-ty)*tx],[y0+1,x0,ty*(1-tx)],[y0+1,x1,ty*tx]]){ const s=g(y,x===x0?x0:x1), dir=g(y,x); const sp=(()=>{ const a=d[y*nLo+x]; if(!a||!a[1]) return NaN; const v0=a[1][h0], v1=a[1][h1]; return isFinite(v1)?v0+(v1-v0)*th:v0; })();
+      if(!isFinite(sp)||!isFinite(dir)) continue; const r=dir*D2R; u+=-sp*Math.sin(r)*w; v+=-sp*Math.cos(r)*w; }
+    _wxu[0]=u; _wxu[1]=v; return Math.hypot(u,v); }
+  return g(y0,x0)*(1-ty)*(1-tx)+g(y0,x1)*(1-ty)*tx+g(y0+1,x0)*ty*(1-tx)+g(y0+1,x1)*ty*tx; }
+const wxHour=()=>{ const ms=clk.ms; return (ms-dayOf(ms))/3600000; };
+
+/* ===== real clouds and the whole-Earth photo from NASA GIBS ===== */
+const WXC={tex:null, photo:null, cv:null, pcv:null, kind:'', day:'', mapOrig:null, hidB:false, mesh:null};
+const GIBS='https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&CRS=EPSG:4326&BBOX=-90,-180,90,180&FORMAT=image/jpeg';
+const gibsUrl=(layer,day,w)=>GIBS+'&LAYERS='+layer+'&WIDTH='+w+'&HEIGHT='+(w/2)+'&TIME='+day;
+function gibsLayers(dms){ const L=[];
+  if(dms>=T_GIBS.terra) L.push(['MODIS_Terra_CorrectedReflectance_TrueColor','MODIS Terra']);
+  if(dms>=T_GIBS.aqua) L.push(['MODIS_Aqua_CorrectedReflectance_TrueColor','MODIS Aqua']);
+  if(dms>=T_GIBS.viirs) L.push(['VIIRS_SNPP_CorrectedReflectance_TrueColor','VIIRS (Suomi NPP)']);
+  return L; }   // drawn in this order, so the last (sharpest, fewest gaps) wins
+function wxCloudKey(){ if(!(wxL('clouds')||wxL('photo'))) return '';
+  const today=dayOf(Date.now()), dms=Math.min(dayOf(clk.ms),today);
+  if(dayOf(clk.ms)>today||dms<T_GIBS.terra){ const h=Math.floor(wxHour()/3)*3; return WXG.d&&wxApi(dayOf(clk.ms))?'grid|'+WXG.day+'|'+h+'|'+WXG.gen:''; }
+  return 'gibs|'+ymd(dms); }
+async function wxCloudLoad(key){
+  const N=coarse?2048:4096, Hh=N/2, p=key.split('|');
+  if(p[0]==='grid') return wxCloudGrid(+p[2]);
+  const day=p[1], dms=Date.parse(day+'T00:00:00Z'), layers=gibsLayers(dms);
+  wxStatus('clouds','Loading satellite pictures for '+day+'…');
+  const acc=wxCanvas(N,Hh), g=acc.getContext('2d'); let got=[], merged=null, mp=null;
+  const jobs=[]; // yesterday first (fills the newest gaps), then the day itself
+  if(dms>T_GIBS.terra){ const prev=ymd(dms-DAYMS), pl=gibsLayers(dms-DAYMS); jobs.push([pl[pl.length-1][0],prev,pl[pl.length-1][1]+' '+prev,N/2]); }
+  for(const [ly,nm] of layers) jobs.push([ly,day,nm,ly.startsWith('VIIRS')?N:N/2]);
+  const imgs=await Promise.all(jobs.map(([ly,d,nm,w])=>wxImg(gibsUrl(ly,d,w)).then(im=>[im,nm]).catch(()=>null)));
+  if(!imgs.some(Boolean)){ wxStatus('clouds',wxBlocked()?WX_PREV:'NASA\'s satellite pictures could not be loaded. It will try again.'); return false; }
+  const tmp=wxCanvas(N,Hh), tg=tmp.getContext('2d');
+  for(const r of imgs){ if(!r) continue; const [im,nm]=r; tg.clearRect(0,0,N,Hh); tg.drawImage(im,0,0,N,Hh); const d=wxPix(tg,N,Hh); got.push(nm);
+    if(!d) continue; if(!merged){ merged=wxNewPix(g,N,Hh); mp=merged&&merged.data; } if(!mp) continue;
+    const s=d.data; for(let i=0;i<s.length;i+=4){ if(s[i]+s[i+1]+s[i+2]>12){ mp[i]=s[i]; mp[i+1]=s[i+1]; mp[i+2]=s[i+2]; mp[i+3]=255; } } }
+  if(!mp){ wxStatus('clouds','The satellite pictures loaded but could not be read here.'); return false; }
+  // the whole-Earth photo: the painted map under the gaps, the real picture on top
+  const pc=WXC.pcv||(WXC.pcv=wxCanvas(N,Hh)), pg=pc.getContext('2d'); pg.clearRect(0,0,N,Hh);
+  const base=(WXC.mapOrig||bodyByKey.earth.mesh.material.map); if(base&&base.image) try{ pg.drawImage(base.image,0,0,N,Hh); }catch(e){}
+  g.putImageData(merged,0,0); pg.drawImage(acc,0,0);
+  // the clouds: bright, grey-white pixels become white cloud, the rest see-through
+  const cc=WXC.cv||(WXC.cv=wxCanvas(N,Hh)), cg=cc.getContext('2d'), cd=wxNewPix(cg,N,Hh);
+  if(cd){ const o=cd.data; for(let i=0;i<mp.length;i+=4){ if(!mp[i+3]){ o[i+3]=0; continue; } const r=mp[i],gg=mp[i+1],b=mp[i+2], m=Math.min(r,gg,b), M=Math.max(r,gg,b);
+      const sat=M?(M-m)/M:0, br=m/255, a=Math.max(0,Math.min(1,(br-0.30)/0.40))*Math.max(0,Math.min(1,1-(sat-0.10)/0.22));
+      const w=215+40*Math.min(1,br); o[i]=w; o[i+1]=w; o[i+2]=Math.min(255,w+6); o[i+3]=Math.round(255*Math.pow(a,0.85)); }
+    cg.clearRect(0,0,N,Hh); cg.putImageData(cd,0,0); }
+  if(!WXC.tex){ WXC.tex=wxTex(cc); WXC.photo=wxTex(pc); } else { WXC.tex.needsUpdate=true; WXC.photo.needsUpdate=true; }
+  WXC.kind='gibs'; WXC.day=day; WXC.from=got; if(typeof globe!=='undefined'&&globe) globe.key=null;
+  wxStatus('clouds','Satellite pictures for '+day+': '+got.join(', ')+'.'+(dayOf(clk.ms)>=dayOf(Date.now())?' Today\'s picture fills in as the satellites pass, so gaps show yesterday.':'')); return true; }
+/* clouds drawn from hourly cloud cover, for dates without satellite pictures, with real storms spun in */
+const wxNoise=(()=>{ const P=new Uint8Array(512); for(let i=0;i<256;i++) P[i]=i; let s=7; for(let i=255;i>0;i--){ s=(s*16807)%2147483647; const j=s%(i+1); [P[i],P[j]]=[P[j],P[i]]; } for(let i=0;i<256;i++) P[i+256]=P[i];
+  const f=t=>t*t*(3-2*t), h=(x,y)=>P[(P[x&255]+y)&511]/255;
+  return (x,y)=>{ const xi=Math.floor(x), yi=Math.floor(y), xf=x-xi, yf=y-yi, a=h(xi,yi), b=h(xi+1,yi), c=h(xi,yi+1), d=h(xi+1,yi+1), u=f(xf), v=f(yf); return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v; }; })();
+function wxCloudGrid(hr){
+  const N=coarse?1024:2048, Hh=N/2, cc=WXC.gcv||(WXC.gcv=wxCanvas(N,Hh)), cg=cc.getContext('2d'), cd=wxNewPix(cg,N,Hh);
+  if(cd&&WXG.d){ const o=cd.data, sx=Math.max(1,N/512);
+    for(let y=0;y<Hh;y+=1){ const lat=90-(y+0.5)/Hh*180;
+      for(let x=0;x<N;x+=sx){ const lon=-180+(x+0.5)/N*360, cov=wxAt(3,lat,lon,hr)/100;
+        const n=wxNoise(x/N*48,y/Hh*24)*0.55+wxNoise(x/N*130,y/Hh*65)*0.3+wxNoise(x/N*360,y/Hh*180)*0.15;
+        let a=isFinite(cov)?Math.max(0,Math.min(1,(n-(1-cov)*0.95)*2.6)):0; a*=a>0?Math.min(1,0.35+cov):0;
+        for(let k=0;k<sx;k++){ const i=(y*N+x+k)*4; o[i]=o[i+1]=238; o[i+2]=244; o[i+3]=Math.round(230*a); } } }
+    cg.clearRect(0,0,N,Hh); cg.putImageData(cd,0,0); }
+  // the storms of this hour, as spirals of cloud
+  for(const s of WXS9.act){ const p=s.now; if(!p||p.w<34) continue; const x=(p.lon+180)/360*N, y=(90-p.lat)/180*Hh, R=Math.max(2.2,Math.min(7,(p.w/18)))/360*N;
+    stormSpiral(cg,x,y,R,s.sh,p.w); }
+  if(WXC.gtex) WXC.gtex.needsUpdate=true; else WXC.gtex=wxTex(cc);
+  WXC.kind='grid'; WXC.day=WXG.day; wxStatus('clouds','No satellite picture for this date, so clouds are drawn from the hourly cloud cover in '+(WXG.era?'ERA5':'the forecast')+'.'); return true; }
+function stormSpiral(g,x,y,R,south,w){ g.save(); g.translate(x,y); if(south) g.scale(1,-1);
+  const arms=4, eye=w>=64?R*0.09:0;
+  for(let a=0;a<arms;a++){ g.beginPath(); for(let t=0;t<=1;t+=0.02){ const r=eye+R*t, ang=a/arms*Math.PI*2-t*4.2; g.lineTo(Math.cos(ang)*r,Math.sin(ang)*r); }
+    g.strokeStyle='rgba(240,244,250,0.55)'; g.lineWidth=R*0.32; g.lineCap='round'; g.stroke(); }
+  const gr=g.createRadialGradient?g.createRadialGradient(0,0,eye,0,0,R*0.6):null;
+  if(gr&&gr.addColorStop){ gr.addColorStop(0,'rgba(250,252,255,0.95)'); gr.addColorStop(1,'rgba(250,252,255,0)'); g.fillStyle=gr; g.beginPath(); g.arc(0,0,R*0.6,0,Math.PI*2); g.fill(); }
+  if(eye){ g.globalCompositeOperation='destination-out'; g.beginPath(); g.arc(0,0,eye,0,Math.PI*2); g.fill(); }
+  g.restore(); }
+function wxCloudFrame(){
+  const b=bodyByKey.earth; if(!b||!b.mesh) return;
+  if(!WXC.mesh){ WXC.mesh=new THREE.Mesh(sphereGeo,new THREE.MeshStandardMaterial({transparent:true,depthWrite:false,roughness:1,metalness:0})); WXC.mesh.scale.setScalar(1.012); WXC.mesh.visible=false; b.mesh.add(WXC.mesh); }
+  const t=WXC.kind==='gibs'?WXC.tex:WXC.kind==='grid'?WXC.gtex:null;
+  const showC=wxL('clouds')&&!!t&&!(wxL('photo')&&WXC.kind==='gibs');
+  if(showC&&WXC.mesh.material.map!==t){ WXC.mesh.material.map=t; WXC.mesh.material.needsUpdate=true; }
+  WXC.mesh.visible=showC;
+  const real=showC||(wxL('photo')&&WXC.kind==='gibs');
+  if(b.clouds){ if(real){ if(b.clouds.visible){ b.clouds.visible=false; WXC.hidB=true; } } else if(WXC.hidB){ b.clouds.visible=true; WXC.hidB=false; } }
+  const m=b.mesh.material, wantP=wxL('photo')&&WXC.kind==='gibs'&&WXC.photo;
+  if(wantP){ if(m.map!==WXC.photo){ WXC.mapOrig=m.map; m.map=WXC.photo; m.needsUpdate=true; } }
+  else if(WXC.mapOrig&&m.map===WXC.photo){ m.map=WXC.mapOrig; m.needsUpdate=true; }
+  const sig=(showC?'c':'')+(wantP?'p':'')+WXC.kind+WXC.day; if(sig!==WXC.sig){ WXC.sig=sig; if(typeof globe!=='undefined'&&globe&&globe.key==='earth') globe.key=null; } }
+{ const _gs=globeShow; globeShow=function(b){ const r=_gs.apply(this,arguments);
+    if(b&&b.key==='earth'&&globe&&WX.on&&WXC.mesh){ const m=globe.mesh.material;
+      if(WXC.mesh.visible){ globe.clouds.visible=true; globe.clouds.material.map=WXC.mesh.material.map; globe.clouds.material.opacity=1; globe.clouds.material.needsUpdate=true; }
+      if(wxL('photo')&&WXC.kind==='gibs'&&WXC.photo&&m.map!==WXC.photo){ m.map=WXC.photo; m.needsUpdate=true; } }
+    return r; }; }
+
+/* ===== US radar ===== */
+const WXR={mesh:null, tex:null, at:''};
+const RAD_BOX=[-126,-66,24,50];
+function wxRadarKey(){ if(!wxL('radar')||state.mode!=='solar') return '';
+  const now=Date.now(), t=Math.min(clk.ms,now); if(t<Date.UTC(1995,0,1)) return '';
+  if(now-t<10*60000) return 'live|'+Math.floor(now/300000);
+  const step=Math.abs(launchRate?launchRate():1)>600?3600000:300000; return 'past|'+Math.floor(t/step)*step; }
+async function wxRadarLoad(key){
+  const [k,v]=key.split('|'), w=coarse?1200:2000, h=Math.round(w*(RAD_BOX[3]-RAD_BOX[2])/(RAD_BOX[1]-RAD_BOX[0]));
+  const q=`SERVICE=WMS&REQUEST=GetMap&VERSION=1.1.1&SRS=EPSG:4326&BBOX=${RAD_BOX[0]},${RAD_BOX[2]},${RAD_BOX[1]},${RAD_BOX[3]}&WIDTH=${w}&HEIGHT=${h}&FORMAT=image/png&TRANSPARENT=true&STYLES=`;
+  let url, at;
+  if(k==='live'){ url='https://mesonet.agron.iastate.edu/cgi-bin/wms/nexrad/n0q.cgi?'+q+'&LAYERS=nexrad-n0q-900913'; at='now'; }
+  else { const t=new Date(+v), iso=t.toISOString().slice(0,16)+':00Z', newQ=+v>=Date.UTC(2010,10,1);
+    url='https://mesonet.agron.iastate.edu/cgi-bin/wms/nexrad/'+(newQ?'n0q-t.cgi':'n0r-t.cgi')+'?'+q+'&LAYERS='+(newQ?'nexrad-n0q-wmst':'nexrad-n0r-wmst')+'&TIME='+iso; at=utc(+v); }
+  wxStatus('radar','Loading radar…');
+  const im=await wxImg(url,30000).catch(()=>null); if(!im){ wxStatus('radar',wxBlocked()?WX_PREV:'The radar picture could not be loaded. It will try again.'); return false; }
+  if(!WXR.mesh){ WXR.tex=new THREE.Texture(im); WXR.mesh=wxMesh(wxPatch(1.0135,RAD_BOX[0],RAD_BOX[1],RAD_BOX[2],RAD_BOX[3],48,24),3,{map:WXR.tex,opacity:0.9}); }
+  else WXR.tex.image=im;
+  WXR.tex.needsUpdate=true; WXR.at=at; wxStatus('radar','Radar: '+(at==='now'?'the latest picture':at)+'.'); return true; }
+
+/* ===== US warnings and watches ===== */
+const WXA={mesh:null, cv:null, tex:null, feats:[], zones:new Map(), at:'', src:''};
+const AL_BOX=[-180,-60,10,72];
+const VTEC={TO:'Tornado',SV:'Severe Thunderstorm',FF:'Flash Flood',FL:'Flood',FA:'Flood',HU:'Hurricane',TR:'Tropical Storm',TY:'Typhoon',SS:'Storm Surge',WS:'Winter Storm',BZ:'Blizzard',IS:'Ice Storm',
+  WW:'Winter Weather',LE:'Lake Effect Snow',HT:'Heat',EH:'Excessive Heat',XH:'Extreme Heat',HW:'High Wind',WI:'Wind',FW:'Red Flag',EC:'Extreme Cold',WC:'Wind Chill',FG:'Dense Fog',SM:'Dense Smoke',
+  MA:'Special Marine',SC:'Small Craft',GL:'Gale',SR:'Storm',HF:'Hurricane Force Wind',DS:'Dust Storm',DU:'Blowing Dust',FZ:'Freeze',FR:'Frost',HZ:'Hard Freeze',CF:'Coastal Flood',LS:'Lakeshore Flood',
+  SU:'High Surf',RP:'Rip Current',AF:'Ashfall',ZR:'Freezing Rain',UP:'Heavy Freezing Spray',SE:'Hazardous Seas',RB:'Small Craft for Rough Bar',SI:'Small Craft for Winds',EW:'Extreme Wind'};
+const VSIG={W:'Warning',A:'Watch',Y:'Advisory',S:'Statement'};
+function alertColor(ev,sev){ const e=String(ev||'').toLowerCase(), C=[[/tornado warning/,'#ff2020'],[/tornado watch/,'#ffe600'],[/severe thunderstorm warning/,'#ffa500'],[/severe thunderstorm watch/,'#db7093'],
+  [/flash flood warning/,'#c80000'],[/flood warning/,'#00e050'],[/flood (watch|advisory)/,'#2e8b57'],[/hurricane warning/,'#ff1744'],[/hurricane watch/,'#ff00ff'],[/tropical storm warning/,'#d22b2b'],[/tropical storm watch/,'#f08080'],
+  [/storm surge/,'#b524f7'],[/blizzard/,'#ff4500'],[/ice storm/,'#a000c8'],[/winter storm warning/,'#ff69b4'],[/winter storm watch/,'#4682b4'],[/winter weather/,'#7b68ee'],[/lake effect/,'#008b8b'],
+  [/extreme cold|wind chill/,'#5fb4ff'],[/heat/,'#c71585'],[/red flag|fire/,'#ff1493'],[/high wind|extreme wind|wind advisory/,'#daa520'],[/fog|smoke/,'#9aa6b4'],[/marine|gale|small craft|storm warning|seas|surf|rip/,'#ffb347']];
+  for(const [r,c] of C) if(r.test(e)) return c; return sev==='Extreme'?'#ff2050':sev==='Severe'?'#ff8c00':sev==='Moderate'?'#ffd700':'#7fd0ff'; }
+const alertRank=ev=>/warning/i.test(ev)?3:/watch/i.test(ev)?2:1;
+function wxAlertKey(){ if(!(wxL('alerts')||(wxL('here')&&state.mode==='sky'))) return '';
+  if(wxLive()) return 'live|'+Math.floor(Date.now()/600000);
+  if(clk.ms>Date.now()||clk.ms<Date.UTC(2005,0,1)) return 'none';
+  return 'past|'+Math.floor(clk.ms/1800000)*1800000; }
+async function wxZone(url){ if(WXA.zones.has(url)) return WXA.zones.get(url);
+  const p=wxGet(url,20000).then(j=>j&&j.geometry||null).catch(()=>null); WXA.zones.set(url,p); return p; }
+async function wxAlertLoad(key){
+  const [k,v]=key.split('|'); let feats=[];
+  if(k==='none'){ WXA.feats=[]; WXA.at=''; wxAlertDraw(); wxStatus('alerts',clk.ms>Date.now()?'Warnings are only shown for now and the past.':'The warning archive starts in 2005.'); return true; }
+  wxStatus('alerts','Loading warnings…');
+  if(k==='live'){ const j=await wxGet('https://api.weather.gov/alerts/active?status=actual',30000);
+    const raw=(j&&j.features)||[]; let n=0; const need=[];
+    for(const f of raw){ const p=f.properties||{}; if(p.messageType==='Cancel') continue;
+      const a={ev:p.event||'Alert', sev:p.severity, head:p.headline||'', area:p.areaDesc||'', ends:p.ends||p.expires, url:p.id||f.id||'', geo:f.geometry};
+      if(!a.geo&&p.affectedZones&&p.affectedZones.length) need.push([a,p.affectedZones]); feats.push(a); }
+    // warnings first, then watches: their shapes come from the forecast zones they name
+    need.sort((x,y)=>alertRank(y[0].ev)-alertRank(x[0].ev));
+    const urls=[]; for(const [,z] of need) for(const u of z) if(!urls.includes(u)&&urls.length<220) urls.push(u);
+    for(let i=0;i<urls.length;i+=6) await Promise.all(urls.slice(i,i+6).map(wxZone));
+    for(const [a,z] of need){ const g=(await Promise.all(z.filter(u=>urls.includes(u)).map(wxZone))).filter(Boolean); if(g.length) a.geos=g; else n++; }
+    WXA.src='nws'; WXA.at='now'; WXA.missing=n;
+  } else { const t=+v, iso=x=>new Date(x).toISOString().slice(0,16)+'Z';
+    const [cz,sb]=await Promise.all([wxGet('https://mesonet.agron.iastate.edu/api/1/vtec/county_zone.geojson?valid='+iso(t),40000).catch(()=>null),
+      wxGet('https://mesonet.agron.iastate.edu/api/1/vtec/sbw_interval.geojson?begints='+iso(t-3*3600000)+'&endts='+iso(t),40000).catch(()=>null)]);
+    if(!cz&&!sb) throw new Error('the warning archive did not answer');
+    const add=(f,poly)=>{ const p=f.properties||{}, ph=p.phenomena||p.ph, sg=p.significance||p.sig;
+      if(poly){ const a=Date.parse(p.issue||p.utc_issue||p.polygon_begin||''), b=Date.parse(p.expire||p.utc_expire||p.polygon_end||''); if(isFinite(a)&&a>t||isFinite(b)&&b<t) return; }
+      const ev=(VTEC[ph]||ph||'')+' '+(VSIG[sg]||sg||''); if(!ph||sg==='S') return;
+      feats.push({ev:ev.trim(), sev:sg==='W'?'Severe':'Moderate', head:(p.wfo?'NWS '+p.wfo+' ':'')+ev.trim()+(p.eventid?' #'+p.eventid:''), area:p.name||p.ugc||'', ends:p.expire||p.utc_expire,
+        url:p.wfo&&p.eventid&&p.year?`https://mesonet.agron.iastate.edu/vtec/event/${p.year}-O-NEW-K${p.wfo}-${ph}-${sg}-${String(p.eventid).padStart(4,'0')}`:WXS.iemV[1], geo:f.geometry}); };
+    for(const f of (cz&&cz.features)||[]) add(f,false); for(const f of (sb&&sb.features)||[]) add(f,true);
+    WXA.src='iem'; WXA.at=utc(t); }
+  WXA.feats=feats; wxAlertDraw();
+  const w=feats.filter(a=>/warning/i.test(a.ev)).length;
+  wxStatus('alerts',feats.length?`${feats.length} alerts (${w} warnings), ${WXA.at==='now'?'active now':'at '+WXA.at}.`+(WXA.missing?` ${WXA.missing} could not be drawn.`:''):'No US warnings or watches '+(WXA.at==='now'?'right now':'at that time')+'.');
+  if(WXH.card) wxHereDraw(); return true; }
+function wxPolys(geo){ if(!geo) return []; return geo.type==='Polygon'?[geo.coordinates]:geo.type==='MultiPolygon'?geo.coordinates:geo.type==='GeometryCollection'?geo.geometries.flatMap(wxPolys):[]; }
+function wxAlertDraw(){
+  const Wc=coarse?2048:3072, Hc=Math.round(Wc*(AL_BOX[3]-AL_BOX[2])/(AL_BOX[1]-AL_BOX[0]));
+  if(!WXA.cv){ WXA.cv=wxCanvas(Wc,Hc); WXA.tex=wxTex(WXA.cv); WXA.mesh=wxMesh(wxPatch(1.0155,AL_BOX[0],AL_BOX[1],AL_BOX[2],AL_BOX[3],96,48),4,{map:WXA.tex}); }
+  const g=WXA.cv.getContext('2d'); g.clearRect(0,0,Wc,Hc);
+  const P=(lo,la)=>[(lo-AL_BOX[0])/(AL_BOX[1]-AL_BOX[0])*Wc,(AL_BOX[3]-la)/(AL_BOX[3]-AL_BOX[2])*Hc];
+  const list=WXA.feats.slice().sort((a,b)=>alertRank(a.ev)-alertRank(b.ev));
+  for(const a of list){ const c=alertColor(a.ev,a.sev), polys=[...wxPolys(a.geo),...(a.geos||[]).flatMap(wxPolys)]; if(!polys.length) continue;
+    g.beginPath(); for(const poly of polys) for(const ring of poly){ ring.forEach(([lo,la],i)=>{ const [x,y]=P(lo,la); i?g.lineTo(x,y):g.moveTo(x,y); }); g.closePath(); }
+    g.globalAlpha=alertRank(a.ev)===3?0.42:0.22; g.fillStyle=c; g.fill('evenodd'); g.globalAlpha=0.95; g.strokeStyle=c; g.lineWidth=alertRank(a.ev)===3?2.2:1.2; g.stroke(); }
+  g.globalAlpha=1; WXA.tex.needsUpdate=true; }
+const wxInPoly=(lon,lat,ring)=>{ let c=false; for(let i=0,j=ring.length-1;i<ring.length;j=i++){ const [xi,yi]=ring[i],[xj,yj]=ring[j]; if((yi>lat)!==(yj>lat)&&lon<(xj-xi)*(lat-yi)/(yj-yi)+xi) c=!c; } return c; };
+const wxAlertsAt=(lat,lon)=>WXA.feats.filter(a=>[...wxPolys(a.geo),...(a.geos||[]).flatMap(wxPolys)].some(poly=>poly[0]&&wxInPoly(lon,lat,poly[0])&&!poly.slice(1).some(h=>wxInPoly(lon,lat,h))));
+
+/* ===== temperature colours ===== */
+const WXT={mesh:null, cv:null, tex:null, key:''};
+function wxTempColor(c){ const s=[[-40,[60,20,120]],[-25,[40,70,200]],[-10,[60,150,240]],[0,[150,220,255]],[10,[120,210,140]],[20,[240,220,90]],[30,[245,140,50]],[40,[200,40,40]],[50,[120,10,40]]];
+  if(!(c>s[0][0])) return s[0][1]; for(let i=1;i<s.length;i++) if(c<=s[i][0]){ const [a,A]=s[i-1],[b,B]=s[i], t=(c-a)/(b-a); return A.map((v,k)=>v+(B[k]-v)*t); } return s[s.length-1][1]; }
+function wxTempFrame(){ const on=wxL('temp')&&WXG.d&&state.mode==='solar';
+  if(on){ const key=WXG.gen+'|'+Math.floor(wxHour()*2)/2, now=performance.now(); if(key!==WXT.key&&!(now-(WXT.at||0)<250&&WXT.key.split('|')[0]===String(WXG.gen))){ WXT.key=key; WXT.at=now;
+      const N=360, Hh=180; if(!WXT.cv){ WXT.cv=wxCanvas(N,Hh); WXT.tex=wxTex(WXT.cv); WXT.tex.minFilter=THREE.LinearFilter; WXT.mesh=new THREE.Mesh(sphereGeo,new THREE.MeshBasicMaterial({map:WXT.tex,transparent:true,opacity:0.55,depthWrite:false})); WXT.mesh.scale.setScalar(1.004); WXT.mesh.renderOrder=1; bodyByKey.earth.mesh.add(WXT.mesh); }
+      const g=WXT.cv.getContext('2d'), d=wxNewPix(g,N,Hh), hr=wxHour();
+      if(d){ const o=d.data; for(let y=0;y<Hh;y++) for(let x=0;x<N;x++){ const c=wxAt(0,89.5-y,-179.5+x,hr), [r,gg,b]=wxTempColor(c), i=(y*N+x)*4; o[i]=r; o[i+1]=gg; o[i+2]=b; o[i+3]=isFinite(c)?255:0; } g.putImageData(d,0,0); }
+      WXT.tex.needsUpdate=true; } }
+  if(WXT.mesh) WXT.mesh.visible=!!on; }
+
+/* ===== moving wind ===== */
+const WXW={pts:null, n:0, P:null};
+function wxWindInit(){ const n=coarse?1400:3000; WXW.n=n; WXW.P=new Float32Array(n*4);   // lat, lon, age, life
+  for(let i=0;i<n;i++) wxWindSeed(i,true);
+  const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(n*6),3)); g.setAttribute('color',new THREE.BufferAttribute(new Float32Array(n*6),3));
+  WXW.pts=new THREE.LineSegments(g,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false}));
+  WXW.pts.frustumCulled=false; WXW.pts.renderOrder=5; WXW.pts.visible=false; bodyByKey.earth.mesh.add(WXW.pts); }
+function wxWindSeed(i,any){ const P=WXW.P; P[i*4]=Math.asin(Math.random()*2-1)/D2R*0.98; P[i*4+1]=Math.random()*360-180; P[i*4+3]=2+Math.random()*5; P[i*4+2]=any?Math.random()*P[i*4+3]:0; }
+const _wv=new V3(), _wv2=new V3();
+function wxWindVec(lat,lon,hr){ wxAt(2,lat,lon,hr); let u=_wxu[0], v=_wxu[1];
+  for(const s of WXS9.act){ const p=s.now; if(!p||p.w<25) continue; const dLat=lat-p.lat, dLon=((lon-p.lon+540)%360)-180, dx=dLon*Math.cos(p.lat*D2R), r=Math.hypot(dx,dLat), Rm=Math.max(0.6,(p.rmw||25)/60);
+    if(r>Rm*9||r<1e-3) continue; const V=p.w*0.5144*(r<Rm?r/Rm:Math.pow(Rm/r,0.6))*(r>Rm*6?(Rm*9-r)/(Rm*3):1), sgn=p.lat>=0?1:-1;
+    u+=-sgn*V*dLat/r; v+=sgn*V*dx/r; }
+  _wxu[0]=u; _wxu[1]=v; return Math.hypot(u,v); }
+function wxWindFrame(dt){ const on=wxL('wind')&&WXG.d&&state.mode==='solar';
+  if(on&&!WXW.pts) wxWindInit(); if(!WXW.pts) return; WXW.pts.visible=!!on; if(!on) return;
+  const P=WXW.P, pos=WXW.pts.geometry.attributes.position.array, col=WXW.pts.geometry.attributes.color.array, hr=wxHour(), k=0.11, d=Math.min(dt,0.1);
+  for(let i=0;i<WXW.n;i++){ let lat=P[i*4], lon=P[i*4+1]; P[i*4+2]+=d; if(P[i*4+2]>P[i*4+3]){ wxWindSeed(i,false); lat=P[i*4]; lon=P[i*4+1]; }
+    const sp=wxWindVec(lat,lon,hr), u=_wxu[0], v=_wxu[1]; if(!isFinite(sp)){ wxWindSeed(i,false); continue; }
+    const cl=Math.max(0.15,Math.cos(lat*D2R)); lat=Math.max(-85,Math.min(85,lat+v*k*d)); lon=((lon+u*k*d/cl)+540)%360-180; P[i*4]=lat; P[i*4+1]=lon;
+    const tl=Math.min(4,0.18+sp*0.09); wxLocal(lat,lon,1.018,_wv); wxLocal(lat-v/(sp||1)*tl,lon-u/(sp||1)*tl/cl,1.018,_wv2);
+    pos.set([_wv.x,_wv.y,_wv.z,_wv2.x,_wv2.y,_wv2.z],i*6);
+    const age=P[i*4+2]/P[i*4+3], fade=Math.min(1,age*4,(1-age)*4), b=fade*Math.min(1,0.25+sp/18), r=Math.min(1,sp/30);
+    col.set([b*(0.55+0.45*r),b*(0.85-0.25*r),b*(1-0.6*r),0,0,0],i*6); }
+  WXW.pts.geometry.attributes.position.needsUpdate=true; WXW.pts.geometry.attributes.color.needsUpdate=true; }
+
+/* ===== hurricane, typhoon and cyclone paths (NOAA IBTrACS) ===== */
+const WXS9={idx:null, idxP:null, dec:{}, decP:{}, act:[], lines:null, marks:null, lab:null, key:'', lblEls:new Map()};
+const STORM_BASE=['wx/storms/','https://raw.githubusercontent.com/infinitelyeducated-bot/Interactive-Galaxy-Map/main/wx/storms/'];
+async function stormGet(name){ let last; for(const b of STORM_BASE){ try{ return await wxGet(b+name,60000); }catch(e){ last=e; } } throw last; }
+function stormIndex(){ if(!WXS9.idxP) WXS9.idxP=stormGet('index.json').then(j=>{ WXS9.idx=j; WXS9.byId=new Map(j.s.map(r=>[r[0],r])); wxStatus('storms',`${j.n.toLocaleString('en-US')} storms on record`+(j.upd?', NOAA file of '+new Date(j.upd).toISOString().slice(0,10):'')+'.'); return j; })
+  .catch(e=>{ WXS9.idxP=null; WXS9.idxErr=performance.now(); wxStatus('storms',wxBlocked()?WX_PREV:'The storm paths could not be loaded yet. The first copy appears after the scheduled job has run once.'); throw e; }); return WXS9.idxP; }
+function stormDecade(d){ if(!WXS9.decP[d]) WXS9.decP[d]=stormGet('d'+d+'.json').then(j=>{ for(const s of j.s) WXS9.dec[s[0]]=stormDecode(s); return true; }).catch(e=>{ delete WXS9.decP[d]; throw e; }); return WXS9.decP[d]; }
+function stormDecode(s){ const [sid,name,basin,t0,peak]=s, pts=[]; let h=t0,la=0,lo=0;
+  for(let i=5;i+5<s.length+0;i+=6){ const first=i===5; h=first?t0:h+s[i]; la=first?s[i+1]:la+s[i+1]; lo=first?s[i+2]:((lo+s[i+2]+1800)%3600+3600)%3600-1800;
+    pts.push({t:h*3600000,lat:la/10,lon:lo/10,w:s[i+3],p:s[i+4]?s[i+4]+900:0,rmw:s[i+5]}); }
+  return {sid,name,basin,peak,pts,sh:pts.length&&pts[0].lat<0}; }
+const SCAT=[[137,'Category 5','#c060ff'],[113,'Category 4','#ff3b3b'],[96,'Category 3','#ff8a2a'],[83,'Category 2','#ffc83a'],[64,'Category 1','#fff07a'],[34,'Tropical storm','#7fe0ff'],[0,'Tropical depression','#7fa8c8']];
+const stormCat=w=>SCAT.find(c=>w>=c[0])||SCAT[SCAT.length-1];
+const stormKind=(b,w)=>w<34?'Tropical depression':w<64?'Tropical storm':b==='WP'?'Typhoon':b==='NA'||b==='EP'?'Hurricane':b==='SA'?'Cyclone':'Cyclone';
+const BASIN={NA:'North Atlantic',EP:'Eastern North Pacific',WP:'Western North Pacific',NI:'North Indian Ocean',SI:'South Indian Ocean',SP:'South Pacific',SA:'South Atlantic',MM:'Mixed'};
+const stormTitle=(s,w)=>(s.name?stormKind(s.basin,w==null?s.peak:w)+' '+s.name:'Unnamed '+stormKind(s.basin,w==null?s.peak:w).toLowerCase())+' ('+new Date(s.pts[0].t).getUTCFullYear()+')';
+function stormAt(s,t){ const P=s.pts; if(!P.length||t<P[0].t||t>P[P.length-1].t) return null; let i=0; while(i<P.length-2&&P[i+1].t<t) i++;
+  const a=P[i], b=P[i+1]||a, f=b.t>a.t?(t-a.t)/(b.t-a.t):0, dlo=((b.lon-a.lon+540)%360)-180;
+  return {lat:a.lat+(b.lat-a.lat)*f, lon:((a.lon+dlo*f)+540)%360-180, w:a.w+(b.w-a.w)*f, p:a.p&&b.p?a.p+(b.p-a.p)*f:a.p||b.p, rmw:a.rmw||b.rmw, i}; }
+const mph=kt=>Math.round(kt*1.15078), kmh=kt=>Math.round(kt*1.852);
+function stormFrame(){
+  const on=wxL('storms')&&(state.mode==='solar'||wxL('clouds')&&WXC.kind==='grid');
+  if(!on){ if(WXS9.lines) WXS9.lines.visible=false; if(WXS9.marks) WXS9.marks.visible=false; WXS9.act=[]; stormLabels([]); return; }
+  if(!WXS9.idx){ if(!WXS9.idxP&&!(WXS9.idxErr&&performance.now()-WXS9.idxErr<120000)) stormIndex().catch(()=>{}); return; }
+  const t=clk.ms, th=t/3600000, win=12;
+  const ids=WXS9.idx.s.filter(r=>r[3]-win<=th&&th<=r[4]+win);
+  const decs=[...new Set(ids.map(r=>r[6]))]; let ready=true; for(const d of decs) if(!WXS9.decP[d]){ stormDecade(d).catch(()=>{}); ready=false; } else if(!decs.every(x=>x in WXS9.decP)) ready=false;
+  const act=ids.map(r=>WXS9.dec[r[0]]).filter(Boolean); for(const s of act) s.now=stormAt(s,t);
+  WXS9.act=act;
+  const key=act.map(s=>s.sid).join(',')+'|'+Math.floor(t/1800000);
+  if(key!==WXS9.key){ WXS9.key=key; stormBuild(act,t); }
+  if(WXS9.lines) WXS9.lines.visible=state.mode==='solar'; if(WXS9.marks) WXS9.marks.visible=state.mode==='solar';
+  if(WXS9.marks) for(const m of WXS9.marks.children){ m.rotation.z+=(m.userData.sh?1:-1)*0.6*Math.min(0.05,WX.dt||0.016); }
+  stormLabels(state.mode==='solar'?act.filter(s=>s.now):[]); }
+let _sprTex=null;
+function stormTex(){ if(_sprTex) return _sprTex; const c=wxCanvas(256,256), g=c.getContext('2d'); stormSpiral(g,128,128,120,false,100); _sprTex=wxTex(c); return _sprTex; }
+function stormBuild(act,t){ const E=bodyByKey.earth.mesh;
+  if(WXS9.lines){ E.remove(WXS9.lines); WXS9.lines.geometry.dispose(); WXS9.lines=null; }
+  if(!WXS9.marks){ WXS9.marks=new THREE.Group(); E.add(WXS9.marks); }
+  for(const m of [...WXS9.marks.children]) WXS9.marks.remove(m);
+  const pos=[], col=[], v=new V3(), v2=new V3(), C=new THREE.Color();
+  for(const s of act){ const P=s.pts;
+    for(let i=0;i+1<P.length;i++){ const a=P[i], b=P[i+1], past=b.t<=t; C.set(stormCat(Math.max(a.w,b.w))[2]); const k=past?1:0.32;
+      const n=Math.max(1,Math.ceil(Math.hypot(b.lat-a.lat,((b.lon-a.lon+540)%360)-180)/1.5)), dlo=((b.lon-a.lon+540)%360)-180;
+      for(let j=0;j<n;j++){ wxLocal(a.lat+(b.lat-a.lat)*j/n,a.lon+dlo*j/n,1.0145,v); wxLocal(a.lat+(b.lat-a.lat)*(j+1)/n,a.lon+dlo*(j+1)/n,1.0145,v2);
+        pos.push(v.x,v.y,v.z,v2.x,v2.y,v2.z); col.push(C.r*k,C.g*k,C.b*k,C.r*k,C.g*k,C.b*k); } }
+    const p=s.now; if(!p) continue;
+    // the storm itself: a turning spiral when there is no real picture, and always a ring at the eye
+    const R=Math.max(1.6,Math.min(6,p.w/20))*D2R, real=(wxL('clouds')||wxL('photo'))&&WXC.kind==='gibs';
+    const grp=new THREE.Group(); wxLocal(p.lat,p.lon,1.0148,grp.position); grp.lookAt(wxLocal(p.lat,p.lon,2,new V3())); grp.userData.sh=s.sh;
+    if(!real&&p.w>=34){ const m=new THREE.Mesh(new THREE.PlaneGeometry(R*2.4,R*2.4),new THREE.MeshBasicMaterial({map:stormTex(),transparent:true,depthWrite:false,opacity:0.92})); if(s.sh) m.scale.y=-1; grp.add(m); }
+    const ring=new THREE.Mesh(new THREE.RingGeometry(R*0.16,R*0.22,32),new THREE.MeshBasicMaterial({color:stormCat(p.w)[2],transparent:true,depthWrite:false,side:THREE.DoubleSide})); grp.add(ring);
+    WXS9.marks.add(grp); }
+  if(pos.length){ const g=new THREE.BufferGeometry(); g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
+    WXS9.lines=new THREE.LineSegments(g,new THREE.LineBasicMaterial({vertexColors:true,transparent:true,opacity:0.95,depthWrite:false})); WXS9.lines.renderOrder=6; E.add(WXS9.lines); }
+  if(WXC.kind==='grid'&&wxL('clouds')) WX.have.clouds='';   // spin the storms into the drawn clouds again
+}
+const _sw=new V3(), _sn=new V3(), _sc=new V3();
+function stormLabels(list){ const box=document.getElementById('wx9L'); if(!box) return; const seen=new Set();
+  const E=bodyByKey.earth; let big=false;
+  if(list.length&&typeof fcam!=='undefined'){ E.mesh.updateMatrixWorld(); const c=projWith(fcam,E.pos), d=fcam.position.distanceTo(E.pos), r=E.disp/Math.max(1e-12,d)/Math.tan(fcam.fov*D2R/2)*H/2; big=!!c&&r>60; }
+  if(big) for(const s of list){ const p=s.now; wxLocal(p.lat,p.lon,1.02,_sw); E.mesh.localToWorld(_sw); _sn.copy(_sw).sub(E.pos); _sc.copy(fcam.position).sub(_sw);
+    if(_sn.dot(_sc)<=0) continue; const q=projWith(fcam,_sw); if(!q) continue; seen.add(s.sid);
+    let el=WXS9.lblEls.get(s.sid); if(!el){ el=document.createElement('button'); el.className='wx9lb'; el.type='button'; el.addEventListener('click',e=>{ e.stopPropagation(); stormOpen(s.sid); }); box.appendChild(el); WXS9.lblEls.set(s.sid,el); }
+    const c=stormCat(p.w), txt=(s.name||'Unnamed')+' · '+(p.w>=64?c[1].replace('Category ','Cat '):c[1].toLowerCase()); if(el.textContent!==txt) el.textContent=txt;
+    el.style.borderColor=c[2]; el.style.transform=`translate(${Math.round(q.x+10)}px,${Math.round(q.y-10)}px)`; el.hidden=false; }
+  for(const [id,el] of WXS9.lblEls) if(!seen.has(id)){ el.remove(); WXS9.lblEls.delete(id); } }
+function stormObj(sid){ const s=WXS9.dec[sid]; if(!s) return null; return Object.assign(s,{kind:'wxstorm',name2:stormTitle(s)}); }
+async function stormOpen(sid){ let s=WXS9.dec[sid]; if(!s){ const r=WXS9.byId&&WXS9.byId.get(sid); if(!r) return; await stormDecade(r[6]); s=WXS9.dec[sid]; if(!s) return; }
+  const o=stormObj(sid); selected=o; showTip(o); }
+TIP2.wxstorm=(s,row)=>{ const P=s.pts, t=clk.ms, p=stormAt(s,t), pk=P.reduce((a,b)=>b.w>a.w?b:a,P[0]), minP=P.filter(x=>x.p).reduce((a,b)=>!a||b.p<a.p?b:a,null);
+  const w=p?p.w:null, yr=new Date(P[0].t).getUTCFullYear();
+  const wtxt=kt=>kt?`${mph(kt)} mph (${kmh(kt)} km/h, ${Math.round(kt)} kt)`:'not recorded';
+  return `<h2>${wxEsc(stormTitle(s))}</h2><div class="sub" style="color:${stormCat(pk.w)[2]}">${BASIN[s.basin]||s.basin} · peak ${pk.w>=64?stormCat(pk.w)[1]:stormCat(pk.w)[1].toLowerCase()}</div><dl>`+
+    row('Dates',fmtDay(P[0].t)+' to '+fmtDay(P[P.length-1].t))+
+    (p?row('On the clock now',`${stormCat(w)[1]}, wind ${wtxt(w)}${p.p?', pressure '+Math.round(p.p)+' hPa':''}`):row('On the clock now','Not active at this time'))+
+    row('Strongest',`${wtxt(pk.w)} on ${fmtDay(pk.t)}`)+(minP?row('Lowest pressure',minP.p+' hPa'):'')+row('Path',P.length+' fixes, 6 hours apart')+'</dl>'+
+    `<p>The bright line is the path already travelled at the time on the clock, the faint line the path still to come, coloured by strength on the Saffir-Simpson scale. `+
+    `Winds are the highest one-minute sustained winds the agencies recorded (US agencies where available).</p>`+
+    `<p><button class="act" data-wx9="peak" data-sid="${s.sid}">Go to its strongest moment</button> <button class="act" data-wx9="start" data-sid="${s.sid}">Watch it from the start</button></p>`+
+    `<div class="credit">Path and strength: ${wxA('ib')} (storm <a href="https://ncics.org/ibtracs/index.php?name=v04r01-${s.sid}" target="_blank" rel="noopener">${s.sid}</a>), ${wxA('ibK')}, ${wxA('ibG')}. Categories: ${wxA('ss')}. `+
+    `More: <a href="https://en.wikipedia.org/w/index.php?search=${encodeURIComponent((s.name?stormKind(s.basin,pk.w)+' '+s.name+' '+yr:'tropical cyclone '+yr))}" target="_blank" rel="noopener">Wikipedia</a>.</div>`; };
+document.addEventListener('click',e=>{ const b=e.target&&e.target.closest&&e.target.closest('[data-wx9]'); if(!b) return;
+  const k=b.dataset.wx9, sid=b.dataset.sid, s=sid&&WXS9.dec[sid];
+  if(k==='peak'||k==='start'){ if(!s) return; e.preventDefault(); e.stopPropagation(); const pk=s.pts.reduce((a,c)=>c.w>a.w?c:a,s.pts[0]), at=k==='peak'?pk.t:s.pts[0].t;
+    setClock(at,(k==='peak'?'Clock set to the strongest moment of ':'Clock set to the start of ')+stormTitle(s)+'.'); if(k==='start'){ clk.play=true; } wxStormLook(s,at); }
+  if(k==='find'){ e.preventDefault(); const r=WXS9.byId&&WXS9.byId.get(sid); if(r) (WXS9.dec[sid]?Promise.resolve():stormDecade(r[6])).then(()=>{ const s2=WXS9.dec[sid]; if(!s2) return; const pk=s2.pts.reduce((a,c)=>c.w>a.w?c:a,s2.pts[0]); setClock(pk.t,'Clock set to the strongest moment of '+stormTitle(s2)+'.'); wxStormLook(s2,pk.t); stormOpen(sid); }).catch(()=>toast('That storm\'s path could not be loaded.')); }
+  if(k==='now'){ e.preventDefault(); setClock(Date.now(),'Clock set to now.'); } },true);
+function wxStormLook(s,t){ if(!wxL('storms')){ const L=WXL.find(x=>x.id==='storms'); L.on=true; WX.on=true; wxSave(); wxSyncUI(); }
+  if(state.mode!=='solar') setMode('solar'); const E=bodyByKey.earth; flyTo(E);
+  const p=stormAt(s,t)||s.pts[0]; try{ if(typeof updateEphemeris==='function') updateEphemeris(t); E.group.updateMatrixWorld(true);
+    const v=wxLocal(p.lat,p.lon,1,new V3()); E.mesh.localToWorld(v); if(fly&&fly.anim){ fly.anim.dir.copy(v).sub(E.pos).normalize(); fly.anim.d1=E.disp*3.2; } }catch(err){} }
+
+/* ===== the weather where you are ===== */
+const WXH={d:null, key:'', card:null, nws:null, nwsKey:'', src:''};
+const WMO={0:'Clear sky',1:'Mainly clear',2:'Partly cloudy',3:'Overcast',45:'Fog',48:'Freezing fog',51:'Light drizzle',53:'Drizzle',55:'Heavy drizzle',56:'Light freezing drizzle',57:'Freezing drizzle',
+  61:'Light rain',63:'Rain',65:'Heavy rain',66:'Light freezing rain',67:'Freezing rain',71:'Light snow',73:'Snow',75:'Heavy snow',77:'Snow grains',80:'Light showers',81:'Showers',82:'Violent showers',
+  85:'Snow showers',86:'Heavy snow showers',95:'Thunderstorm',96:'Thunderstorm with hail',99:'Thunderstorm with heavy hail'};
+const HV=['temperature_2m','apparent_temperature','relative_humidity_2m','precipitation','rain','snowfall','weather_code','cloud_cover','wind_speed_10m','wind_direction_10m','wind_gusts_10m'];
+function wxHereKey(){ if(!(wxL('here')||wxL('fx'))||state.mode!=='sky') return ''; const d=dayOf(clk.ms), api=wxApi(d); if(!api) return 'none|'+ymd(d);
+  return ymd(d)+'|'+obs.lat.toFixed(3)+'|'+obs.lon.toFixed(3); }
+async function wxHereLoad(key){
+  if(key.startsWith('none|')){ WXH.d=null; WXH.src=''; wxHereDraw(); return true; }
+  const [day,la,lo]=key.split('|'), api=wxApi(Date.parse(day+'T00:00:00Z'));
+  const j=await wxGet(`${api.base}?latitude=${la}&longitude=${lo}&hourly=${HV.join(',')}&start_date=${day}&end_date=${day}&timezone=GMT`,25000);
+  const h=j&&j.hourly; if(!h||!h.time) throw new Error('no hourly weather');
+  WXH.d=h; WXH.day=day; WXH.src=api.src; WXH.era=api.era; wxHereDraw(); return true; }
+function wxHereNow(){ const h=WXH.d; if(!h) return null; const hr=wxHour(), i=Math.max(0,Math.min(23,Math.round(hr))), i0=Math.max(0,Math.min(23,Math.floor(hr))), i1=Math.min(23,i0+1), f=hr-i0;
+  const L=k=>{ const a=h[k]; if(!a) return NaN; const x=a[i0], y=a[i1]; return x==null?NaN:y==null?+x:x+(y-x)*f; };
+  return {t:L('temperature_2m'),feel:L('apparent_temperature'),rh:L('relative_humidity_2m'),pr:L('precipitation'),rain:L('rain'),snow:L('snowfall'),code:h.weather_code?h.weather_code[i]:null,cloud:L('cloud_cover'),ws:L('wind_speed_10m'),wd:h.wind_direction_10m?h.wind_direction_10m[i]:NaN,wg:L('wind_gusts_10m')}; }
+const wxF=c=>Math.round(c*9/5+32), compass=d=>['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'][Math.round(((d%360)+360)%360/22.5)%16];
+const wxIsUS=()=>obs.lat>17&&obs.lat<72&&obs.lon>-180&&obs.lon<-64&&(!obs.cc||obs.cc==='US');
+function wxNwsKey(){ return wxL('here')&&state.mode==='sky'&&wxIsUS()&&Math.abs(clk.ms-Date.now())<6*DAYMS&&clk.ms>Date.now()-6*3600000?obs.lat.toFixed(3)+','+obs.lon.toFixed(3):''; }
+async function wxNwsLoad(key){ const pt=await wxGet('https://api.weather.gov/points/'+key,20000), u=pt&&pt.properties&&pt.properties.forecast; if(!u){ WXH.nws=null; return true; }
+  const f=await wxGet(u,20000); WXH.nws={per:(f&&f.properties&&f.properties.periods)||[], key}; wxHereDraw(); return true; }
+function wxHereDraw(){ const c=WXH.card; if(!c) return; const b=c.querySelector('.wb'); if(!b) return;
+  const n=wxHereNow(), rows=[];
+  if(!n){ const d=dayOf(clk.ms); rows.push(`<p class="wm">${d<T_ERA5?'Hourly weather records start in 1940.':d>dayOf(Date.now())+15*DAYMS?'Forecasts reach 16 days ahead.':WX.err.here?(wxBlocked()?WX_PREV:'The weather could not be loaded. It will try again.'):'Loading the weather…'}</p>`); }
+  else { rows.push(`<p class="wt"><b>${isFinite(n.t)?wxF(n.t)+'°F':'?'}</b> <span>${isFinite(n.t)?Math.round(n.t)+'°C':''}</span> ${wxEsc(WMO[n.code]||'')}</p>`);
+    if(isFinite(n.feel)&&Math.abs(n.feel-n.t)>=2) rows.push(`<p>Feels like ${wxF(n.feel)}°F (${Math.round(n.feel)}°C)</p>`);
+    if(isFinite(n.ws)) rows.push(`<p>Wind ${n.ws<1?'calm':'from the '+compass(n.wd)+' '+Math.round(n.ws/1.609)+' mph ('+Math.round(n.ws)+' km/h)'}${isFinite(n.wg)&&n.wg>n.ws+8?', gusts '+Math.round(n.wg/1.609)+' mph':''}</p>`);
+    const bits=[]; if(isFinite(n.cloud)) bits.push('Clouds '+Math.round(n.cloud)+'%'); if(n.snow>0.05) bits.push('Snow '+(n.snow).toFixed(1)+' cm/h'); else if(n.pr>0.05) bits.push('Rain '+(n.pr/25.4).toFixed(2)+' in/h'); if(isFinite(n.rh)) bits.push('Humidity '+Math.round(n.rh)+'%');
+    if(bits.length) rows.push(`<p>${bits.join(' · ')}</p>`); }
+  const al=WXA.feats.length?wxAlertsAt(obs.lat,obs.lon):[];
+  if(al.length) rows.push('<ul class="wa">'+al.sort((x,y)=>alertRank(y.ev)-alertRank(x.ev)).slice(0,4).map(a=>`<li style="border-color:${alertColor(a.ev,a.sev)}"><a href="${wxEsc(a.url&&a.url.startsWith('https://')?a.url:WXS.nwsA[1])}" target="_blank" rel="noopener">${wxEsc(a.ev)}</a></li>`).join('')+'</ul>');
+  const nws=WXH.nws&&WXH.nws.key===wxNwsKey()?WXH.nws.per.slice(0,2):[];
+  if(nws.length) rows.push('<p class="wf">'+nws.map(p=>`<b>${wxEsc(p.name)}:</b> ${wxEsc(p.shortForecast)}${p.temperature!=null?', '+p.temperature+'°'+wxEsc(p.temperatureUnit||''):''}`).join('<br>')+'</p>');
+  const src=[]; if(n) src.push(wxA('om')+(WXH.era?' using '+wxA('era5'):'')); if(al.length) src.push(WXA.src==='iem'?wxA('iemV'):wxA('nwsA'));
+  if(nws.length) src.push(`<a href="https://forecast.weather.gov/MapClick.php?lat=${obs.lat.toFixed(4)}&lon=${obs.lon.toFixed(4)}" target="_blank" rel="noopener">NWS forecast</a>`);
+  rows.push(`<p class="ws">${src.length?'Sources: '+src.join(' · '):''}</p>`);
+  const html=rows.join(''); if(b._h!==html){ b._h=html; b.innerHTML=html; }
+  const tt=c.querySelector('.wh small'); const tx=(typeof placeTxt==='function'?placeTxt():'')+' · '+utc(clk.ms).replace(/:\d\d UTC$/,' UTC'); if(tt&&tt.textContent!==tx) tt.textContent=tx; }
+
+/* ===== the ground view: rain, snow, lightning and low clouds along the horizon, never over the open sky ===== */
+const WXF={cv:null, g:null, drops:null, flash:0, bolt:null, nextBolt:0, on:false};
+function wxFxFrame(dt){ const want=wxL('fx')&&state.mode==='sky'&&!!WXH.d;
+  if(!WXF.cv){ if(!want) return; WXF.cv=document.createElement('canvas'); WXF.cv.id='wx9fx'; const c=document.getElementById('c'); if(c&&c.parentNode) c.parentNode.insertBefore(WXF.cv,c.nextSibling); else document.body.appendChild(WXF.cv); WXF.g=WXF.cv.getContext('2d'); }
+  const n=want?wxHereNow():null, cv=WXF.cv, g=WXF.g;
+  const rain=n?Math.max(0,(isFinite(n.rain)?n.rain:n.pr)||0):0, snow=n?Math.max(0,n.snow||0):0, thunder=n&&n.code>=95, cloud=n&&isFinite(n.cloud)?n.cloud/100:0, K=WX.fxK;
+  const active=want&&K>0&&(rain>0.05||snow>0.02||thunder||cloud>0.2);
+  if(!active){ if(WXF.on){ g.clearRect(0,0,cv.width,cv.height); WXF.on=false; cv.style.display='none'; } return; }
+  WXF.on=true; cv.style.display='block';
+  const w=innerWidth, h=innerHeight; if(cv.width!==w||cv.height!==h){ cv.width=w; cv.height=h; }
+  g.clearRect(0,0,w,h);
+  const tf=Math.tan(state.fov*D2R/2), yAt=alt=>{ const a=state.pitch-alt*D2R; return Math.abs(a)>=Math.PI/2-0.01?(a>0?h*4:-h*3):h/2+Math.tan(a)/tf*h/2; };
+  const yh=yAt(0), y12=yAt(12), y6=yAt(6);
+  if(y12>h) return;   // looking far down: the ground map and ground fill the view
+  const day=typeof groundMat!=='undefined'&&groundMat.uniforms&&groundMat.uniforms.uDay?groundMat.uniforms.uDay.value:0.5;
+  // low clouds: a soft grey band that sits on the horizon and fades out by 12 degrees up
+  if(cloud>0.2&&yh>y12){ const a=Math.min(0.62,(cloud-0.2)*0.8)*K, gr=g.createLinearGradient?g.createLinearGradient(0,yh+(yh-y12)*0.15,0,y12):null;
+    if(gr&&gr.addColorStop){ const c0=day>0.3?'150,160,172':'38,44,54'; gr.addColorStop(0,`rgba(${c0},${a})`); gr.addColorStop(0.55,`rgba(${c0},${a*0.55})`); gr.addColorStop(1,`rgba(${c0},0)`); g.fillStyle=gr; g.fillRect(0,y12,w,Math.max(0,yh-y12)*1.15); } }
+  // rain and snow: below 6 degrees up and over the ground only, slanted by the wind across your view
+  const bearing=-state.yaw/D2R, cross=n&&isFinite(n.ws)?Math.sin((n.wd+180-bearing)*D2R)*n.ws:0;
+  if(!WXF.drops){ WXF.drops=new Float32Array(900*2); for(let i=0;i<WXF.drops.length;i++) WXF.drops[i]=Math.random(); }
+  const top=Math.max(0,y6), span=h-top;
+  if(span>4&&(rain>0.05||snow>0.02)){ const D=WXF.drops, nR=Math.min(450,Math.round((rain*90+(rain>0.05?40:0))*K)), nS=Math.min(450,Math.round((snow*400+(snow>0.02?40:0))*K)), now=performance.now()/1000;
+    g.lineWidth=1; g.strokeStyle=day>0.3?'rgba(210,225,240,0.32)':'rgba(170,190,215,0.26)'; g.beginPath();
+    for(let i=0;i<nR;i++){ const x=(D[i*2]*w+cross*12*now)%w, y=top+((D[i*2+1]+now*1.6)%1)*span, L=10+span*0.03; g.moveTo((x+w)%w,y); g.lineTo((x+w)%w-cross*0.9,y+L); } g.stroke();
+    g.fillStyle='rgba(245,248,255,0.6)';
+    for(let i=0;i<nS;i++){ const j=450+i, x=((D[j*2]*w+cross*4*now+Math.sin(now+j)*8)%w+w)%w, y=top+((D[j*2+1]+now*0.18)%1)*span; g.fillRect(x,y,2,2); } }
+  // lightning: a flash that lights the horizon band, and now and then a bolt below 12 degrees
+  if(thunder){ const now=performance.now(); if(now>WXF.nextBolt){ WXF.flash=1; WXF.nextBolt=now+2500+Math.random()*6000/Math.max(0.3,K);
+      if(Math.random()<0.6){ const x0=Math.random()*w, pts=[[x0,Math.max(y12,0)]]; let x=x0; const steps=8; for(let i=1;i<=steps;i++){ x+= (Math.random()-0.5)*w*0.03; pts.push([x,y12+(yh-y12)*i/steps]); } WXF.bolt=pts; } else WXF.bolt=null; }
+    if(WXF.flash>0.02){ const a=0.32*WXF.flash*K, gr=g.createLinearGradient?g.createLinearGradient(0,yh,0,y12):null;
+      if(gr&&gr.addColorStop){ gr.addColorStop(0,`rgba(225,232,255,${a})`); gr.addColorStop(1,'rgba(225,232,255,0)'); g.fillStyle=gr; g.fillRect(0,y12,w,Math.max(0,yh-y12)); }
+      if(WXF.bolt&&WXF.flash>0.5){ g.strokeStyle=`rgba(240,245,255,${0.9*WXF.flash})`; g.lineWidth=2; g.beginPath(); WXF.bolt.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y)); g.stroke(); }
+      WXF.flash*=Math.exp(-dt*7); } } }
+
+/* ===== credit line for what is on screen ===== */
+function wxCredit(){ const el=document.getElementById('wx9Cr'); if(!el) return; const c=[];
+  if(state.mode==='solar'){
+    if(WXC.mesh&&WXC.mesh.visible||wxL('photo')&&WXC.kind==='gibs'&&bodyByKey.earth.mesh.material.map===WXC.photo) c.push(WXC.kind==='gibs'?'Clouds: '+wxA('gibs'):'Clouds drawn from '+(WXG.era?wxA('era5'):wxA('om')));
+    if(WXR.mesh&&WXR.mesh.visible) c.push('Radar: '+wxA('nexrad')+' via '+wxA('iem'));
+    if(WXA.mesh&&WXA.mesh.visible&&WXA.feats.length) c.push('Warnings: '+(WXA.src==='iem'?wxA('iemV'):wxA('nwsA')));
+    if((WXT.mesh&&WXT.mesh.visible)||(WXW.pts&&WXW.pts.visible)) c.push('Wind, temperature: '+wxA('om')+(WXG.era?', '+wxA('era5'):''));
+    if(WXS9.lines&&WXS9.lines.visible) c.push('Storms: '+wxA('ib')); }
+  const html=c.join(' · '); if(el._h!==html){ el._h=html; el.innerHTML=html; } el.hidden=!html;
+  // sit just above the dock, like the ground map's credit line
+  try{ const dk=document.getElementById('dock'); if(dk&&html){ const r=dk.getBoundingClientRect(), top=r.height&&getComputedStyle(dk).opacity!=='0'&&!layout.modes&&!layout.clock?r.top:innerHeight; el.style.bottom=Math.max(0,innerHeight-top+1)+'px'; } }catch(e){} }
+
+/* ===== every frame ===== */
+{ const _us=updateSky2; updateSky2=function(dt){ const r=_us.apply(this,arguments);
+    try{ WX.dt=dt; const E=bodyByKey.earth; if(!E||!E.mesh) return r;
+      // the painted clouds slowly drift; real clouds stay where the satellites saw them
+      if(WXC.mesh&&WXC.mesh.visible&&E.clouds) E.clouds.rotation.y=0;
+      const solar=state.mode==='solar';
+      wxWant('grid',WX.on&&(wxL('temp')||wxL('wind')||wxL('clouds')||wxL('photo'))&&wxApi(dayOf(clk.ms))?ymd(dayOf(clk.ms))+'|g':'',wxGridLoad,3000);
+      wxWant('clouds',wxCloudKey(),wxCloudLoad,1500); wxCloudFrame();
+      wxWant('radar',wxRadarKey(),wxRadarLoad,2500); if(WXR.mesh) WXR.mesh.visible=wxL('radar')&&solar;
+      wxWant('alerts',wxAlertKey(),wxAlertLoad,2500); if(WXA.mesh) WXA.mesh.visible=wxL('alerts')&&solar;
+      wxTempFrame(); wxWindFrame(dt); stormFrame();
+      wxWant('here',wxHereKey(),wxHereLoad,1200); wxWant('nws',wxNwsKey(),wxNwsLoad,2000);
+      if(WXH.card){ const show=wxL('here')&&state.mode==='sky'; WXH.card.classList.toggle('on',show); if(show&&(WX.t+=dt)>0.5){ WX.t=0; wxHereDraw(); } }
+      wxFxFrame(dt); if((WX.tc=(WX.tc||0)+dt)>0.4){ WX.tc=0; wxCredit(); }
+    }catch(e){ if(!WX.fail){ WX.fail=String(e&&e.stack||e); console.error('weather',e); } }
+    return r; }; }
+
+/* the Earth popup lists the weather on show */
+{ const _th=tipHTML; tipHTML=function(o){ let h=_th.apply(this,arguments);
+    if(o&&o.kind==='body'&&o.key==='earth'&&WX.on){ const on=WXL.filter(L=>L.on&&!['fx','here'].includes(L.id)).map(L=>L.name.replace(/, worldwide|Real satellite photo of the whole Earth|Real clouds from satellites/g,m=>m===', worldwide'?'':m.startsWith('Real sat')?'whole-Earth satellite photo':'real clouds'));
+      const st=WXS9.act.filter(s=>s.now).map(s=>`<button class="act" data-wx9="find" data-sid="${s.sid}">${wxEsc(stormTitle(s,s.now.w))}</button>`);
+      h+=`<h3>Weather on the globe</h3><p>${on.length?'Showing: '+wxEsc(on.join(', '))+'.':'All weather layers are off.'} Change them in Settings, Weather.</p>`+(st.length?`<p>Storms at this time: ${st.join(' ')}</p>`:'')+
+        `<div class="credit">${[WXC.kind==='gibs'?wxA('gibs')+' ('+(WXC.from||[]).join(', ')+', '+WXC.day+')':'',WXG.d?wxA('om')+(WXG.era?', '+wxA('era5'):''):'',WXS9.idx?wxA('ib'):'',WXA.feats.length?(WXA.src==='iem'?wxA('iemV'):wxA('nwsA')):'',WXR.at?wxA('nexrad'):''].filter(Boolean).join(' · ')}</div>`; }
+    return h; }; }
+
+/* ===== Settings > Weather, the card, labels and styles ===== */
+{ const st=document.createElement('style'); st.textContent=`
+#wx9Sec .arnote{margin:2px 0 8px;font:500 12px/1.4 var(--ui);color:#9fb2c8} #wx9Sec .arnote a,#wx9 a,#wx9Cr a,.wx9src a{color:#8fd3ff}
+#wx9Sec .wx9st{font:500 11.5px/1.35 var(--ui);color:#ffd9a0;margin:-4px 0 8px} #wx9Sec .m9q{display:flex;gap:8px;margin:6px 0} #wx9Sec .m9q input[type=search]{flex:1;min-width:0;padding:8px 10px;border-radius:8px;border:1px solid rgba(143,211,255,.3);background:rgba(4,10,20,.8);color:#fff;font:500 13px var(--ui)}
+#wx9Sec .wxr{display:flex;align-items:center;gap:8px} #wx9Sec .wxr input{flex:1} #wx9Sec ul{list-style:none;margin:4px 0 8px;padding:0;max-height:220px;overflow:auto} #wx9Sec li{margin:2px 0}
+#wx9Sec li button{width:100%;text-align:left;min-height:34px;font:500 12.5px var(--ui)} .wx9src{font:500 11.5px/1.5 var(--ui);color:#9fb2c8;margin:6px 0 0;padding-left:16px} #wx9Sec button.act{min-height:40px}
+#wx9{position:fixed;right:6px;top:50%;transform:translateY(-50%);z-index:11;width:250px;padding:8px 10px 6px;border-radius:14px;display:none;color:#dfe8f3;font:500 12.5px/1.35 var(--ui,system-ui)}
+#wx9.on{display:block} #wx9 .wh{margin:0 26px 4px 0;font:700 13.5px/1.2 var(--ui,system-ui)} #wx9 .wh small{display:block;font:500 11px/1.3 var(--ui);color:#9fb4cc;margin-top:2px}
+#wx9 p{margin:2px 0} #wx9 .wt b{font-size:22px} #wx9 .wt span{color:#9fb4cc} #wx9 .ws{font-size:10.5px;color:#9fb4cc;margin-top:6px} #wx9 .wm{color:#9fb4cc} #wx9 .wf{font-size:11.5px;color:#cfe0f0;margin-top:4px}
+#wx9 .wa{list-style:none;margin:4px 0;padding:0} #wx9 .wa li{border-left:4px solid;padding:1px 0 1px 6px;margin:2px 0;font-weight:700} #wx9 .wa a{color:#fff;text-decoration:none}
+#wx9X{position:absolute;right:6px;top:6px;width:28px;height:28px;border-radius:8px;border:0;background:rgba(120,140,170,.2);color:#fff;font:700 16px/28px var(--ui,system-ui);cursor:pointer;padding:0}
+#wx9fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;display:none}
+#wx9L{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:4} .wx9lb{position:absolute;left:0;top:0;pointer-events:auto;padding:2px 7px;border-radius:9px;border:1.5px solid #7fe0ff;background:rgba(6,12,22,.72);color:#fff;font:600 11.5px/1.3 var(--ui,system-ui);white-space:nowrap;cursor:pointer;min-height:0}
+#wx9Cr{position:fixed;left:6px;bottom:0;z-index:5;font:500 10px/1.3 var(--ui,system-ui);color:rgba(220,232,246,.8);text-shadow:0 1px 2px #000;max-width:min(560px,60vw);padding:0 4px 1px}
+@media (max-width:600px){ #wx9{width:200px;font-size:11.5px} #wx9 .wt b{font-size:18px} #wx9Cr{display:none} }`; document.head.appendChild(st); }
+{ const L=document.createElement('div'); L.id='wx9L'; document.body.appendChild(L);
+  const cr=document.createElement('div'); cr.id='wx9Cr'; cr.hidden=true; document.body.appendChild(cr);
+  const c=document.createElement('div'); c.id='wx9'; c.className='glass'; c.setAttribute('role','region'); c.setAttribute('aria-label','Weather where you are');
+  c.innerHTML='<button id="wx9X" aria-label="Hide the weather card">×</button><div class="wh">Weather here<small></small></div><div class="wb"></div>'; document.body.appendChild(c); WXH.card=c;
+  c.querySelector('#wx9X').addEventListener('click',e=>{ e.stopPropagation(); const H=WXL.find(x=>x.id==='here'); H.on=false; wxSave(); wxSyncUI(); toast('Weather card hidden. Turn it back on in Settings, Weather.'); });
+  // it moves, snaps to the edges and steps aside like the other boxes (the overlap code loads after this file)
+  setTimeout(()=>{ try{ if(typeof OVL_MOVE!=='undefined'&&!OVL_MOVE.includes('wx9')) OVL_MOVE.push('wx9'); if(typeof OVL_EXTRA!=='undefined'&&!OVL_EXTRA.includes('wx9')) OVL_EXTRA.push('wx9'); if(!MOVABLE.includes('wx9')) MOVABLE.push('wx9'); if(typeof ovlGrab==='function') ovlGrab(); }catch(e){} },0); }
+function wxSyncUI(){ const m=document.getElementById('tWx9'); if(m) m.checked=WX.on; for(const L of WXL){ const i=document.querySelector(`[data-wx9l="${L.id}"]`); if(i) i.checked=L.on; } const b=document.getElementById('wx9Body'); if(b) b.classList.toggle('off',!WX.on); }
+{ const p=$('#panel'), before=$('#map9Sec')||$('#arSec')||$('#tripSec')||$('#moreSec'); if(p){ const d=document.createElement('details'); d.className='sec'; d.id='wx9Sec';
+  d.innerHTML='<summary><svg class="i" viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6.1 9.1 4.5 4.5 0 0 0 7 18z"/><path d="M9 21l1-2M13 21l1-2"/></svg>Weather<svg class="i chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>'+
+  '<div class="body">'+
+  `<label class="t">Show real weather <input type="checkbox" class="sw" id="tWx9"${WX.on?' checked':''}></label>`+
+  '<p class="arnote">Live when the clock is on now, and as it was on any past date you set. Each layer loads only while it is on. Weather is shown on Earth in Solar system view, and from the ground in Sky view.</p>'+
+  '<div id="wx9Body">'+WXL.map(L=>`<label class="t">${L.name} <input type="checkbox" class="sw" data-wx9l="${L.id}"${L.on?' checked':''}></label><p class="arnote">${L.note}</p><p class="wx9st" id="wx9S_${L.id}"></p>`).join('')+
+  `<label class="t wxr">Strength of rain, snow and lightning <input type="range" id="wx9K" min="0" max="2" step="0.1" value="${WX.fxK}"></label>`+
+  '<p class="wx9st" id="wx9S_grid"></p>'+
+  '<button class="act" data-wx9="now">Set the clock to now (live weather)</button>'+
+  '<h4 style="margin:10px 0 4px;font:700 13px var(--ui)">Find a storm</h4><div class="m9q"><input id="wx9Q" type="search" placeholder="Katrina 2005, Haiyan, or a year" autocomplete="off"><button id="wx9Go" class="act">Find</button></div>'+
+  '<button class="act" id="wx9Day">Storms on the clock\'s date</button><ul id="wx9List"></ul><p class="wx9st" id="wx9S_storms"></p>'+
+  '<p class="arnote">Sources, each with more information:</p><ul class="wx9src">'+
+  ['gibs','wv','nexrad','iem','nws','nwsA','iemV','om','era5','ib','ibK','ibG','ss','wmo'].map(k=>'<li>'+wxA(k)+'</li>').join('')+'</ul>'+
+  '<p class="arnote">Storm paths are kept on this site and refreshed three times a week by a scheduled job, so they need no upkeep. Everything else is read live from the agencies when a layer is on.</p></div></div>';
+  if(before) p.insertBefore(d,before); else p.appendChild(d);
+  document.getElementById('tWx9').addEventListener('change',e=>{ WX.on=e.target.checked; wxSave(); wxSyncUI(); if(WX.on) toast('Real weather on. Look at Earth in Solar system view, or at the horizon in Sky view.'); });
+  d.addEventListener('change',e=>{ const id=e.target.dataset&&e.target.dataset.wx9l; if(!id) return; const L=WXL.find(x=>x.id===id); L.on=e.target.checked; if(L.on&&!WX.on){ WX.on=true; } wxSave(); wxSyncUI(); });
+  document.getElementById('wx9K').addEventListener('input',e=>{ WX.fxK=+e.target.value; }); document.getElementById('wx9K').addEventListener('change',wxSave);
+  const list=document.getElementById('wx9List');
+  const show=rows=>{ list.innerHTML=rows.length?rows.slice(0,40).map(r=>{ const y=new Date(r[3]*3600000).getUTCFullYear(), c=stormCat(r[5]);
+      return `<li><button class="act" data-wx9="find" data-sid="${r[0]}"><span style="color:${c[2]}">●</span> ${wxEsc((r[1]?stormKind(r[2],r[5])+' '+r[1]:'Unnamed '+stormKind(r[2],r[5]).toLowerCase())+' · '+y+' · '+(BASIN[r[2]]||r[2])+' · '+(r[5]>=64?c[1]:c[1].toLowerCase()))}</button></li>`; }).join('')+(rows.length>40?`<li class="arnote">${rows.length-40} more. Add a year to narrow it.</li>`:''):'<li class="arnote">No storms match.</li>'; };
+  const find=()=>{ const q=document.getElementById('wx9Q').value.trim().toLowerCase(); if(!q) return; list.innerHTML='<li class="arnote">Loading the storm list…</li>';
+    stormIndex().then(j=>{ const words=q.split(/\s+/); show(j.s.filter(r=>{ const y=String(new Date(r[3]*3600000).getUTCFullYear()), hay=(r[1]+' '+y+' '+(BASIN[r[2]]||'')).toLowerCase(); return words.every(w=>hay.includes(w)); }).sort((a,b)=>b[5]-a[5])); })
+      .catch(()=>{ list.innerHTML=`<li class="arnote">${wxBlocked()?WX_PREV:'The storm list could not be loaded yet.'}</li>`; }); };
+  document.getElementById('wx9Go').addEventListener('click',find); document.getElementById('wx9Q').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); find(); } });
+  document.getElementById('wx9Day').addEventListener('click',()=>{ list.innerHTML='<li class="arnote">Loading the storm list…</li>'; const th=clk.ms/3600000;
+    stormIndex().then(j=>show(j.s.filter(r=>r[3]-24<=th&&th<=r[4]+24).sort((a,b)=>b[5]-a[5]))).catch(()=>{ list.innerHTML=`<li class="arnote">${wxBlocked()?WX_PREV:'The storm list could not be loaded yet.'}</li>`; }); });
+  wxSyncUI(); } }
+SKY2.wx9={WX,WXL,WXG,WXC,WXR,WXA,WXT,WXW,WXS9,WXH,WXF,wxAt,stormDecode,stormAt,stormOpen,wxCloudLoad,wxAlertDraw,wxHereDraw,wxInPoly,wxAlertsAt,wxWant,wxApi,wxLocal,alertColor};
+
+/* ---------- v14 new launches: every orbital launch since the built-in list ends, added by a scheduled job ----------
+   tools/fetch_launches.py runs every day on GitHub and keeps data/launches.json on this site up to date from
+   Launch Library 2 by The Space Devs (free and open, https://thespacedevs.com/llapi). This file reads that list when the page
+   opens and adds each launch to the globe, the launch search and the popups, with its own sources. If the list cannot be read,
+   the built-in launches stay as they are. */
+const LL2={src:['Launch Library 2 by The Space Devs','https://thespacedevs.com/llapi'], n:0, base:['data/launches.json','https://raw.githubusercontent.com/infinitelyeducated-bot/Interactive-Galaxy-Map/main/data/launches.json']};
+const ll2A=()=>`<a href="${LL2.src[1]}" target="_blank" rel="noopener">${LL2.src[0]}</a>`;
+const ll2Esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ll2Url=u=>typeof u==='string'&&/^https:\/\/[^\s"'<>]+$/.test(u)?u:'';
+function ll2Add(rows){
+  if(!Array.isArray(rows)||!rows.length) return 0; let n=0;
+  for(const r of rows){ try{
+    if(!r||typeof r.id!=='string'||launchById[r.id]) continue; const t=Date.parse(r.t); if(!isFinite(t)) continue;
+    // skip a launch the built-in list already has (same day, same name)
+    const nm=String(r.name||'').toLowerCase(); if(launches.some(L=>Math.abs(L.t-t)<1.5*DAY&&L.name.toLowerCase().split(/[ |]/)[0]===nm.split(/[ |]/)[0]&&nm.includes(L.name.toLowerCase().split(' ')[0]))) continue;
+    const sk='ll2:'+r.id; if(isFinite(r.lat)&&isFinite(r.lon)) LSITES[sk]=[+r.lat,+r.lon,String(r.pad||'Launch pad')];
+    const dest=DEST_NAME[r.dest]?r.dest:'earth', o=OUTCOME[r.o]?r.o:'s';
+    const L={kind:'launch',id:r.id,t,timed:true,name:ll2Esc(r.name||'Launch'),ag:ll2Esc(r.ag||'Not listed'),dest,o,desc:ll2Esc(String(r.desc||'An orbital launch').replace(/\.\s*$/,'')),
+      rocket:ll2Esc(r.rocket||''),siteTxt:ll2Esc(r.pad||''),sk:LSITES[sk]?sk:agencySite(String(r.ag||''),t),page:null,craftId:null,ms:false,pos:new V3(),I:0,f:-1,vis:false,cruising:false,fl:null,
+      ll2:{info:ll2Url(r.info),video:ll2Url(r.video),wiki:ll2Url(r.wiki)}};
+    L.craft=null; L.goes=L.dest!=='earth'&&L.o!=='x'; L.cruise=(CRUISE_D[L.dest]||0)*DAY; L.date=new Date(t).toISOString().slice(0,10);
+    L.label=mkLabel(slabels,L.name,'launch',L,10,-9,4.2,false);
+    launches.push(L); launchById[L.id]=L; n++;
+  }catch(e){} }
+  if(n){ launches.sort((a,b)=>a.t-b.t); lT.length=0; for(const L of launches) lT.push(L.t); LL2.n+=n; }
+  return n; }
+function ll2Credit(L){ const x=L.ll2, more=[x.info&&`<a href="${x.info}" target="_blank" rel="noopener">mission page</a>`,x.video&&`<a href="${x.video}" target="_blank" rel="noopener">launch video</a>`,x.wiki&&`<a href="${x.wiki}" target="_blank" rel="noopener">Wikipedia</a>`].filter(Boolean);
+  return `Launch, rocket, pad and summary: ${ll2A()}, added to this site by a daily job.${more.length?' More: '+more.join(' · ')+'.':''}`; }
+{ const _lt=launchTip; launchTip=function(L,row){ if(!L||!L.ll2) return _lt.apply(this,arguments);
+    const site=L.siteTxt||'Not in the source list';
+    return `<h2>${L.name}</h2><div class="sub l">Launch · ${fmtDay(L.t)}</div><dl>${row('Launched',utc(L.t))}${row('Rocket',L.rocket||'Not in the source list')}${row('Launch site',site)}${row('Agency',L.ag)}${row('Going to',DEST_NAME[L.dest])}${row('Outcome',OUTCOME[L.o])}</dl><p>${L.desc}.</p>`+
+      `<p class="note">The flash and the climbing trail are drawn at the pad on the globe, so the place is approximate.${L.goes?' Its path is a smooth arc, not the real trajectory.':''}</p><div class="credit">${ll2Credit(L)}</div>`; }; }
+{ const _lc=launchCardHTML; launchCardHTML=function(L){ const h=_lc.apply(this,arguments); if(!L||!L.ll2) return h;
+    return h.replace(/<div class="cr">[\s\S]*?<\/div><\/div><\/div>$/,`<div class="cr">${ll2Credit(L)}</div></div></div>`); }; }
+/* the shared source list under each popup: these launches come from Launch Library 2, not the Wikipedia timeline */
+{ const _th=tipHTML; tipHTML=function(o){ const h=_th.apply(this,arguments); if(!o||!o.ll2||typeof h!=='string') return h;
+    return h.replace(/<li>(?:(?!<\/li>)[\s\S])*Timeline_of_Solar_System_exploration(?:(?!<\/li>)[\s\S])*<\/li>/g,''); }; }
+(async()=>{ if(typeof fetch!=='function') return;
+  for(const u of LL2.base){ try{ const r=await fetch(u,{cache:'no-cache'}); if(!r.ok) continue; const j=await r.json(); const n=ll2Add(j&&j.l);
+      LL2.from=u; if(n&&typeof gTab!=='undefined'&&galOpen&&gTab==='launch'&&typeof renderGallery==='function') try{ renderGallery(); }catch(e){} return; }catch(e){} } })();
+SKY2.ll2={LL2,ll2Add};
 
 /* ---------- v11: control boxes never cover each other ----------
    Luke saw the controls and the Settings panel covering each other in Edge. Every few frames this looks at every box on

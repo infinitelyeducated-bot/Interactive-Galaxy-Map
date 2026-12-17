@@ -1,0 +1,34 @@
+# Refreshes the explorer's storm paths from NOAA's IBTrACS records, three times a week, with no upkeep.
+# NOAA updates the file on Sundays, Tuesdays and Thursdays; this runs the morning after (UTC).
+name: Refresh storm paths
+on:
+  schedule:
+    - cron: '30 7 * * 1,3,5'
+  workflow_dispatch: {}
+  push:   # also runs once whenever this job or its script changes, so the first copy appears right away
+    branches: [main]
+    paths: ['.github/workflows/storms.yml', 'tools/build_storms.py']
+permissions:
+  contents: write
+concurrency:
+  group: storms
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build wx/storms/ from IBTrACS (a failed or short download keeps the last good files)
+        run: python3 tools/build_storms.py
+      - name: Save it if it changed
+        run: |
+          git add -A wx/storms
+          if git diff --cached --quiet; then echo "No change"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Refresh storm paths from NOAA IBTrACS"
+          for i in 1 2 3; do git pull --rebase origin main && git push && exit 0; sleep 10; done; exit 1

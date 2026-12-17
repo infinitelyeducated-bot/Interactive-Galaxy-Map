@@ -1,0 +1,32 @@
+{
+ "active": {
+  "day": "2026-12-16",
+  "satellites": 15777,
+  "source": "GitHub mirror of CelesTrak (satvisorcom/satvisor-data)"
+ },
+ "cosmos-1408-debris": {
+  "day": "2026-12-16",
+  "satellites": 2,
+  "source": "GitHub mirror of CelesTrak (satvisorcom/satvisor-data)"
+ },
+ "cosmos-2251-debris": {
+  "day": "2026-12-16",
+  "satellites": 581,
+  "source": "GitHub mirror of CelesTrak (satvisorcom/satvisor-data)"
+ },
+ "fengyun-1c-debris": {
+  "day": "2026-12-16",
+  "satellites": 1993,
+  "source": "GitHub mirror of CelesTrak (satvisorcom/satvisor-data)"
+ },
+ "iridium-33-debris": {
+  "day": "2026-12-16",
+  "satellites": 108,
+  "source": "GitHub mirror of CelesTrak (satvisorcom/satvisor-data)"
+ },
+ "stations": {
+  "day": "2026-12-16",
+  "satellites": 11,
+  "source": "GitHub mirror of CelesTrak (satvisorcom/satvisor-data)"
+ }
+}

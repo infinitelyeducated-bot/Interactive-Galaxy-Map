@@ -7,7 +7,7 @@
 <meta name="claude:search" content="An interactive 3D sky and solar system explorer. Look around the real night sky with stars, constellations, nebulae and galaxies, or switch to a solar system view and fly between the Sun, planets, comets and spacecraft paths on their real orbits. A clock runs time forward or back. Real surface maps of the Sun, Moon and planets. A gallery lists recent James Webb Space Telescope releases, imaged planetary systems and named galaxies near and far, and flies the sky to each. Dark planetarium-style interface.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
 /* VOICE: a quiet observatory control room at night, precise and calm.
    IDEA: a planetarium dome and an orrery in one; the interface is the instrument readout around it.
@@ -295,6 +295,17 @@ body.ctrlalt #panel *,body.ctrlalt #modes *,body.ctrlalt #clock *,body.ctrlalt #
 }
 @keyframes drop{from{opacity:0;transform:translateY(-6px)}}
 @media (prefers-reduced-motion:reduce){.lbl,#tip,#ring,#scope,#gallery,#toast,#splash{transition:none}#hud .dot,#clock .rate.live::before{animation:none}}
+</style>
+<style id="wlCss">
+/* White bold lettering with a black traced outline (Settings > Layout and graphics > White outlined lettering).
+   On unless the html element has .wl-off. Sky names keep their colours unless .wl-sky is set.
+   -webkit-text-fill-color paints only the letters, so icons and colour marks that use currentColor keep their colours. */
+html:not(.wl-off){--wlo:-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000,1px 1px 0 #000,0px -1px 0 #000,0px 1px 0 #000,-1px 0px 0 #000,1px 0px 0 #000,-2px 0px 0 #000,2px 0px 0 #000,0px -2px 0 #000,0px 2px 0 #000,-1.5px -1.5px 0 #000,1.5px -1.5px 0 #000,-1.5px 1.5px 0 #000,1.5px 1.5px 0 #000,0 0 3px #000,0 0 4px rgba(0,0,0,.9)}
+html:not(.wl-off) body :not(svg,svg *,canvas,option,#labels,#labels *,#wx9L,#wx9L *,#sgd9,#sgd9 *,.lbl,.lbl *){-webkit-text-fill-color:#fff;font-weight:700!important;text-shadow:var(--wlo)!important}
+html:not(.wl-off) body ::placeholder{-webkit-text-fill-color:rgba(255,255,255,.7);font-weight:600}
+html:not(.wl-off) option{-webkit-text-fill-color:initial;text-shadow:none!important}
+html:not(.wl-off) body a{text-decoration:underline}
+html.wl-sky:not(.wl-off) :is(#labels,#wx9L,#sgd9) :not(svg,svg *),html.wl-sky:not(.wl-off) .lbl{-webkit-text-fill-color:#fff;font-weight:700!important;text-shadow:var(--wlo)!important}
 </style>
 </head>
 <body>
@@ -30560,6 +30571,23 @@ else { try{ init(); } catch(e){ console.error(e);
   let gl=false; try{ const t=document.createElement('canvas'); gl=!!(t.getContext('webgl2')||t.getContext('webgl')); }catch(err){}
   showErr(gl?'The explorer hit a problem while starting ('+(e&&e.message||e)+'). Reloading the page usually fixes it.':'This browser could not start WebGL, which the explorer needs to draw the sky.'); } }
 }
+</script>
+<script>
+// Settings switches for the lettering style. Saved on this device.
+(function(){ const R=document.documentElement, K1='ue_wlText', K2='ue_wlSky';
+  const get=(k,d)=>{ try{ const v=localStorage.getItem(k); return v===null?d:v==='1'; }catch(e){ return d; } };
+  const put=(k,v)=>{ try{ localStorage.setItem(k,v?'1':'0'); }catch(e){} };
+  let on=get(K1,true), sky=get(K2,false);
+  const apply=()=>{ R.classList.toggle('wl-off',!on); R.classList.toggle('wl-sky',on&&sky); const b=document.getElementById('tWlSky'); if(b){ b.disabled=!on; const l=b.closest('label'); if(l) l.style.opacity=on?'':'.5'; } };
+  const glow=document.getElementById('tGlow'), after=glow&&glow.closest('label');
+  if(after){ const mk=(id,txt,chk)=>{ const l=document.createElement('label'); l.className='t'; l.textContent=txt+' ';
+      const i=document.createElement('input'); i.type='checkbox'; i.className='sw'; i.id=id; i.checked=chk; l.appendChild(i); return l; };
+    const a=mk('tWl','White outlined lettering',on), b=mk('tWlSky','Sky names in white too',sky);
+    after.after(a); a.after(b);
+    a.querySelector('input').addEventListener('change',e=>{ on=e.target.checked; put(K1,on); apply(); });
+    b.querySelector('input').addEventListener('change',e=>{ sky=e.target.checked; put(K2,sky); apply(); }); }
+  apply();
+})();
 </script>
 </body>
 </html>

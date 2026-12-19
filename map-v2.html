@@ -25711,7 +25711,7 @@ function updateMoonBodies(){
   if(changed) mbSz.needsUpdate=true;
   // let the camera come right up to a small moon without cutting into it
   const f=fly.follow, near=f&&f.kind==='smoon'&&f.mr?Math.min(1e-7,Math.max(1e-12,(fly.dist-f.mr)*0.2)):1e-7;
-  if(Math.abs(fcam.near-near)>near*0.05){ fcam.near=near; fcam.updateProjectionMatrix(); }
+  if(!Range14.active?.space&&Math.abs(fcam.near-near)>near*0.05){ fcam.near=near; fcam.updateProjectionMatrix(); }
 }
 { const _um=SKY2.updateMoons||updateMoons; SKY2.updateMoons=function(ms){ _um(ms); updateMoonBodies(); }; }
 { const _gf=guideFrame; guideFrame=function(dt){ _gf(dt); updateMoonBodies(); }; }
@@ -30206,7 +30206,29 @@ function update(now){
  target.copy(pos);
  }
  P.key.position.copy(eye).addScaledVector(axis,dist*.6).addScaledVector(r,dist);P.key.target.position.copy(pos);fcam.position.copy(eye);fcam.quaternion.setFromRotationMatrix(new T.Matrix4().lookAt(eye,target,axis));
- orbit16(fcam,target);fcam.near=Math.max(1e-11,dist*.0005);fcam.updateProjectionMatrix();fcam.updateMatrixWorld();
+ orbit16(fcam,target);
+ fcam.near=Math.max(1e-11,dist*.0005);fcam.updateProjectionMatrix();fcam.updateMatrixWorld();
+ // The vehicle is drawn in a separate pass at an exaggerated scale. Keep its
+ // exact orbit camera while moving only the background camera clear of Earth.
+ if(!P.shipCamera)P.shipCamera=new T.PerspectiveCamera();
+ P.shipCamera.copy(fcam,false);
+ const radial=pos.clone().sub(earth.pos),altRadius=radial.length(),R0=earth.disp;
+ if(R0>0&&altRadius>0){
+ radial.divideScalar(altRadius);
+ const delta=fcam.position.clone().sub(earth.pos),along=delta.dot(radial);
+ const sideways=delta.addScaledVector(radial,-along).length();
+ // Slide over the near hemisphere instead of crossing the globe. Blend
+ // into the free orbit beyond the limb, without resetting the drag.
+ const safe=R0*1.014;
+ if(sideways<safe*1.5&&along<safe){
+ const x=Math.min(1,Math.max(0,(sideways-safe)/(.5*safe)));
+ const lift=(safe-along)*(1-x*x*(3-2*x));
+ fcam.position.addScaledVector(radial,lift);
+ }
+ const clearance=fcam.position.distanceTo(earth.pos)-R0;
+ fcam.near=Math.max(1e-11,Math.min(dist*.0005,clearance*.05));
+ fcam.updateProjectionMatrix();fcam.updateMatrixWorld();
+ }
  }
  if(P.known&&t>=0&&t<65&&!P.space){const a=t/65;const e=a*a*(3-2*a);s.h=s.h*e+(1-e)*.0005*P.acc*t*t}
  if(now-P.last<60&&clk.play)return;
@@ -30224,7 +30246,7 @@ function update(now){
 }
 function draw(){
  if(!play)return;
- if(play.space){renderer.clearDepth();renderer.render(play.foreground,fcam);return}
+ if(play.space){renderer.clearDepth();renderer.render(play.foreground,play.shipCamera||fcam);return}
  const P=play,t=(clk.ms-P.L.t)/1000,s={h:.002*Math.max(t,0)**2};
  if(P.R)P.R.at(t,s);
  ground(P,t,s);

@@ -20509,6 +20509,12 @@ const ROCKETS=(function(){
   // ---- flags and lettering, painted on curved patches that sit just off a cylinder's skin ----
   function star(g,cx,cy,r,rot){ g.beginPath(); for(let k=0;k<10;k++){ const a=(rot||0)-Math.PI/2+k*Math.PI/5, rr=k%2?r*0.382:r; g.lineTo(cx+Math.cos(a)*rr,cy+Math.sin(a)*rr); } g.closePath(); g.fill(); }
   const FLAGS={
+    uae:{a:2,draw(c,w,h){for(const [i,col] of ['#00732f','#fff','#000'].entries()){c.fillStyle=col;c.fillRect(0,i*h/3,w,h/3+1)}c.fillStyle='#f00';c.fillRect(0,0,w/4,h)}},
+    israel:{a:1.375,draw(c,w,h){c.fillStyle='white';c.fillRect(0,0,w,h);c.fillStyle=c.strokeStyle='#0038b8';for(const y of [15,120])c.fillRect(0,y*h/160,w,25*h/160);c.translate(w/2,h/2);c.scale(h*1.375/w,1);c.lineWidth=6;for(let j=0;j<2;j++){c.beginPath();for(let i=0;i<3;i++){const a=i*Math.PI*2/3+Math.PI*(j+.5);c.lineTo(49*Math.cos(a),49*Math.sin(a))}c.closePath();c.stroke()}}},
+    korea:{a:1.5,draw(c,w,h){c.fillStyle='white';c.fillRect(0,0,w,h);c.translate(w/2,h/2);c.scale(1.5*h/w,1);const r=h/4;c.save();c.rotate(Math.atan2(2,3));c.fillStyle='#cd2e3a';c.beginPath();c.arc(0,0,r,0,Math.PI*2);c.fill();c.fillStyle='#0047a0';c.beginPath();c.arc(0,0,r,0,Math.PI);c.arc(-r/2,0,r/2,Math.PI,0,true);c.arc(r/2,0,r/2,Math.PI,0);c.fill();c.restore();for(const [x,y,bits] of [[-1,-1,0],[1,1,7],[1,-1,5],[-1,1,2]]){c.save();c.rotate(Math.atan2(2*y,3*x));c.fillStyle='black';for(let i=0;i<3;i++){c.fillRect(r*(1.5+i*.25),-r/2,r/6,r);if(bits&(1<<i)){c.fillStyle='white';c.fillRect(r*(1.5+i*.25)-1,-r/24,r/6+2,r/12);c.fillStyle='black'}}c.restore()}}},
+    japan:{a:1.5,draw(c,w,h){c.fillStyle='#fff';c.fillRect(0,0,w,h);c.fillStyle='#bc002d';c.beginPath();c.arc(w/2,h/2,h*.3,0,Math.PI*2);c.fill()}},
+    india:{a:1.5,draw(c,w,h){['#ff9933','#fff','#138808'].forEach((v,i)=>{c.fillStyle=v;c.fillRect(0,i*h/3,w,h/3+1)});c.strokeStyle='#000080';c.lineWidth=3;c.beginPath();c.arc(w/2,h/2,h*.15,0,Math.PI*2);c.stroke();c.lineWidth=1.6;for(let j=0;j<24;j++){c.beginPath();c.moveTo(w/2,h/2);c.lineTo(w/2+Math.cos(j*Math.PI/12)*h*.15,h/2+Math.sin(j*Math.PI/12)*h*.15);c.stroke()}}},
+
     us50:{a:1.9,draw(g,w,h){ const sh=h/13; for(let i=0;i<13;i++){ g.fillStyle=i%2?'#ffffff':'#b22234'; g.fillRect(0,i*sh,w,sh+1); }
       const cw=w*0.76/1.9, ch=sh*7; g.fillStyle='#3c3b6e'; g.fillRect(0,0,cw,ch); g.fillStyle='#fff';
       for(let r=0;r<9;r++){ const n=r%2?5:6; for(let c=0;c<n;c++){ star(g,cw/12*(2*c+1+(r%2)),ch/10*(r+1),h*0.0308); } } }},
@@ -20877,7 +20883,7 @@ const ROCKETS=(function(){
     if(L.cc==='cn') return 'china';
     if(L.cc==='eu') return 'france';
     return null; }
-  const FLAGNAME={us48:'US flag, 48 stars',us49:'US flag, 49 stars',us50:'US flag, 50 stars',ussr:'Soviet flag',russia:'Russian flag',china:'Chinese flag',france:'French flag',europe:'European flag'};
+  const FLAGNAME={uae:'UAE flag',israel:'Israeli flag',korea:'South Korean flag',japan:'Japanese flag',india:'Indian flag',us48:'US flag, 48 stars',us49:'US flag, 49 stars',us50:'US flag, 50 stars',ussr:'Soviet flag',russia:'Russian flag',china:'Chinese flag',france:'French flag',europe:'European flag'};
   const ORDER=Object.keys(LIST);
   function build(key,o){
     o=Object.assign({},o||{}); if(LIST[key].variants&&!o.variant) o.variant=LIST[key].variants[0][0];
@@ -20886,7 +20892,7 @@ const ROCKETS=(function(){
     const g=new T.Group(); const st=B[key](g,o);
     g.userData.stages=st; const bb=new T.Box3().setFromObject(g); g.userData.height=bb.max.y; g.userData.key=key; g.userData.flag=o.flag; return g;
   }
-  return {LIST,ORDER,build,SRC,flagFor,FLAGNAME,FLAGS:Object.keys(FLAGS)};
+  return {LIST,ORDER,build,SRC,flagFor,flag,flagTex,FLAGNAME,FLAGS:Object.keys(FLAGS)};
 })();
 
 /* ---------- Launch flight paths ----------
@@ -23653,7 +23659,10 @@ function frame(now){
   const dt=Math.min(0.05,(now-last)/1000); last=now;
   if(!frame.started){ frame.started=true; setTimeout(()=>$('#splash').classList.add('gone'),250); }
   // clock
-  if(clk.play){ const want=clk.ms+RATES[clk.idx]*dt*1000; clk.ms=Math.max(T_MIN,Math.min(T_MAX,want));
+  const replay16=Range14.active,elapsed16=performance.now();
+  const step16=replay16?Math.max(0,Math.min(1000,elapsed16-(replay16.tick16??elapsed16))):dt*1000;
+  if(replay16)replay16.tick16=elapsed16;
+  if(clk.play){ const want=clk.ms+(replay16?.speed16??RATES[clk.idx])*step16; clk.ms=Math.max(T_MIN,Math.min(T_MAX,want));
     if(want!==clk.ms&&Math.abs(RATES[clk.idx])>1){ clk.play=false; toast('The clock reaches its limit here. It runs from the year 1000 to 3000.'); } }
   Range14.before();updateEphemeris(clk.ms);
   renderer.clear();
@@ -29365,6 +29374,14 @@ const style=document.createElement('style');style.textContent=`
 #range14 .keys{display:flex;flex-wrap:wrap;gap:5px}
 #range14 button,#range14 select{min-height:36px;flex:1 0 auto;padding:4px 9px;background:#132a41;color:#deedff;font:600 13px system-ui;border:1px solid #4b6a86;border-radius:9px}
 #range14 button.on{color:#072439;background:#86ead6;text-shadow:none}
+#range14 .tele{box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;width:min(355px,92vw);max-width:calc(100vw - 12px);max-height:min(60vh,calc(100vh - 125px));padding:9px}
+#range14 .bar16{display:flex;align-items:center;gap:4px}
+#range14 #utc16{flex:1;cursor:move;touch-action:none;user-select:none;font:600 12px/1.4 monospace;color:#95ebdc}
+#range14 .bar16 button{flex:0 0 auto;padding:4px 7px;min-height:28px}
+#range14 #body16{overflow:auto;padding:5px 4px 9px 1px;overscroll-behavior:contain}
+#range14 .tele.fold16{height:auto!important}
+#range14 .fold16 #body16,#range14 .fold16 #size16{display:none}
+#range14 #size16{position:absolute;bottom:0;right:0;width:24px;height:24px;cursor:nwse-resize;touch-action:none;color:#8ae1d5;font:20px monospace;text-align:center;user-select:none}
 #range14 summary{cursor:pointer;color:#a9cee9}
 body.replay14 #dock,body.replay14 #panel,body.replay14 #hud,body.replay14 #atlasLaunch,body.replay14 #menuBtn,body.replay14 #tip,body.replay14 #ring,body.replay14 #reticle,body.replay14 #gateHud12,body.replay14 #wx9fx,body.replay14 #wx9,body.replay14 #wx9L,body.replay14 #wx9Cr,body.replay14 #wx9Card,body.replay14 #zoom,body.replay14 .lbl,body.replay14 #help9,body.replay14 #feel9{display:none!important}
 body.replay14 #c{pointer-events:none}
@@ -29538,6 +29555,32 @@ function archiveModel(L){
  const d=history15[L.id],[H,parts]=vehicles15[d.v],g=new T.Group(),stages=[];
  const white=mat(0xe5e6e5),steel=mat(0x939fa7,.35,.6),dark=mat(0x292e35),gold=mat(0xd09739,.38,.47),panel=mat(0x23467b);
  const proton=d.name.startsWith('Proton'),r7=/Molniya|Vostok|Soyuz|Voskhod/.test(d.name),delta=/^Delta 7/.test(d.name),falcon=/^Falcon/.test(d.name);
+ // Tank welds and access panels, drawn once per material per stack.
+ const skins=new Map();
+ const paintSkin=(base,aspect)=>{
+ const key=base.uuid+':'+Math.round(aspect);
+ if(skins.has(key))return skins.get(key);
+ const c=document.createElement('canvas');c.width=512;c.height=512;
+ const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,512,512);
+ const bands=Math.max(2,Math.min(20,Math.round(aspect*1.4)));
+ for(let x=0;x<512;x+=32){
+ ctx.fillStyle=x%96?'#fafafa':'#f5f6f7';ctx.fillRect(x,0,32,512);
+ ctx.fillStyle='#d1d4d6';ctx.fillRect(x,0,1,512);
+ }
+ for(let j=0;j<bands;j++){
+ const y=Math.round(j*512/bands);ctx.fillStyle='#b5bac1';ctx.fillRect(0,y,512,1);
+ ctx.fillStyle='#fff';ctx.fillRect(0,y+1,512,1);
+ for(let x=0;x<512;x+=6){ctx.fillStyle='#888e98';ctx.fillRect(x,y+3,1,1)}
+ }
+ for(const x of [50,302]){
+ ctx.fillStyle='#798695';ctx.fillRect(x,66,18,Math.max(5,44/aspect));
+ ctx.fillStyle='#dae0e6';ctx.fillRect(x+1,67,16,Math.max(3,44/aspect-2));
+ ctx.fillStyle='#a35d2c';ctx.fillRect(x,82,8,2);
+ }
+ const m=base.clone();m.map=new T.CanvasTexture(c);m.map.anisotropy=4;m.map.userData={tank16:true};
+ skins.set(key,m);return m;
+ };
+ const graphite=mat(0x171a21,.45,.5),rim=mat(0xadb4b8,.34,.6);
  const first=parts.find(p=>p[0]===1),radius=proton?2.05:first[4]/2;
  const heightScale=Math.min(1,H*.84/parts.reduce((s,p)=>s+(p[0]?p[3]:0),0));
  const group=id=>{const o=new T.Group();stages.push({id,obj:[o]});g.add(o);return o};
@@ -29551,7 +29594,18 @@ function archiveModel(L){
  const body=new T.Group();pod.add(body);body.position.set(n||atlas?0:radius+r-.05,y,0);
  const taper=!n&&!atlas?h*(r7?.55:.17):0;
  if(!atlas){
- cyl(body,r,h-taper-.3,(h-taper+.3)/2,paint);
+ const barrel=Math.max(.08,h-taper-.3);
+ cyl(body,r,barrel,(h-taper+.3)/2,paintSkin(paint,barrel/(2*r)));
+ const lip=Math.min(r*.08,barrel*.025);
+ cyl(body,r*1.006,lip,.3+lip/2,graphite);
+ cyl(body,r*.94,.18,.22,steel);
+ if(n===1&&barrel>5){
+ for(const phi of [1.9,4.6]){
+ const rail=new T.Group();rail.rotation.y=phi;body.add(rail);
+ const rod=cyl(rail,r*.028,barrel*.88,barrel*.49,steel);rod.position.z=r;
+ for(const v of [.13,.37,.61,.85])mesh(rail,new T.BoxGeometry(r*.12,lip*.44,r*.09),rim,0,barrel*v,r);
+ }
+ }
  if(taper)mesh(body,new T.CylinderGeometry(.035,r,taper,32),paint,r7?-r*.65:0,h-taper/2,0).rotation.z=r7?Math.atan(.65*r/taper):0;
  for(const b of [.1,.87,.98])cyl(body,r*1.01,Math.min(.12,h*.025),b*(h-taper),b===.98&&falcon?dark:steel);
  mesh(body,new T.BoxGeometry(.08*r,(h-taper)*.77,.09*r),steel,0,(h-taper)*.49,r);
@@ -29561,16 +29615,58 @@ function archiveModel(L){
  const nr=Math.min(40,count),nozzle=r*(nr===1?.57:nr<=4?.29:.2);
  for(let k=0;k<nr;k++){
  const a=2*Math.PI*k/((nr===9||nr===5)?nr-1:nr),off=(nr===1||((nr===9||nr===5)&&k===nr-1))?0:proton&&n===1?2.8:r*.66;
- const bell=mesh(body,new T.CylinderGeometry(nozzle*.4,nozzle,nozzle*1.45,20),dark,Math.cos(a)*off,.28,Math.sin(a)*off);
+ const profile=[[.98,-.725],[.77,-.43],[.53,-.08],[.37,.32],[.36,.5],[.47,.725],[.38,.725],[.3,.35],[.45,-.08],[.69,-.43],[.92,-.725],[.98,-.725]];
+ const bell=mesh(body,new T.LatheGeometry(profile.map(([x,y])=>new T.Vector2(nozzle*x,nozzle*y)),24),graphite,Math.cos(a)*off,.28,Math.sin(a)*off);
+ const flange=mesh(bell,new T.TorusGeometry(nozzle*.95,nozzle*.04,6,24),rim,0,-.72*nozzle);flange.rotation.x=Math.PI/2;
+ cyl(bell,nozzle*.37,nozzle*.19,nozzle*.3,dark);
  bell.userData.exit14={re:nozzle,len:nozzle*.72};
  }
  }
  if(n)y+=h;
  }
  const cap=group('nose'),h=H-y,cr=Math.min(radius*1.34,Math.max(radius*.74,parts.at(-1)[4]*.58));
- cyl(cap,cr,h*.54,y+h*.27,white);mesh(cap,new T.CylinderGeometry(.04,cr,h*.46,40),white,0,y+h*.77);
+ const fairing=[[.78,0],[1,.07],[1,.54],[.99,.6],[.96,.66],[.89,.73],[.78,.8],[.6,.88],[.35,.96],[.16,.99],[0,1]];
+ mesh(cap,new T.LatheGeometry(fairing.map(([x,v])=>new T.Vector2(x*cr,v*h)),48),white,0,y,0);
+ cyl(cap,cr*1.008,.05,y+h*.075,graphite);
+ for(const z of [-1,1])mesh(cap,new T.BoxGeometry(.026,h*.47,.025),steel,0,y+h*.305,z*cr);
  cyl(cap,cr*1.015,.09,y+h*.04,steel);
  const pay=group('pay'),b=cr*.76,cy=y+h*.34;
+ // Distinct cruise silhouettes in local fairing units.
+ const probe=new T.Group();pay.add(probe);probe.position.y=cy;probe.scale.setScalar(b);
+ const ring=(r,t,v,m)=>{const o=mesh(probe,new T.TorusGeometry(r,t,8,48),m,0,v);o.rotation.x=Math.PI/2};
+ const dish=(r,v)=>{
+ const bowl=new T.LatheGeometry([[0,0],[.35,.025],[.7,.11],[1,.23],[1,.26],[.7,.14],[.35,.055],[0,.03]].map(([x,y])=>new T.Vector2(x*r,y*r)),48);
+ mesh(probe,bowl,white,0,v);cyl(probe,.03,r*.61,v+.3*r,steel);cyl(probe,.08,.12,v+.58*r,dark);
+ ring(r,.015,v+.245*r,steel);
+ };
+ if(['perseveranceingenu','curiosityrover'].includes(L.id)){
+ const sh=[[0,-.54],[.35,-.51],[1.12,-.23],[1.14,-.17],[1.1,-.11],[.63,.31],[.38,.46],[0,.46]];
+ mesh(probe,new T.LatheGeometry(sh.map(p=>new T.Vector2(...p)),56),white);
+ mesh(probe,new T.LatheGeometry([[0,-.55],[.35,-.52],[1.13,-.24],[1.15,-.17]].map(p=>new T.Vector2(...p)),56),dark);
+ ring(1.13,.023,-.16,steel);cyl(probe,.41,.12,.49,gold);
+ cyl(probe,1.03,.12,.61,steel);ring(1.015,.025,.68,white);
+ for(let i=0;i<12;i++){
+ const tile=mesh(probe,new T.RingGeometry(.32,1,6,1,i*Math.PI/6,.49),panel,0,.68);
+ tile.rotation.x=-Math.PI/2;
+ }
+ cyl(probe,.27,.1,.71,white);dish(.24,.76);
+ }else if(L.id==='juno'||L.id==='cassinihuygens'){
+ const j=L.id==='juno';
+ cyl(probe,.67,j?.78:1.95,0,gold);ring(.67,.04,.29,steel);ring(.67,.04,-.29,steel);
+ dish(j?.75:1.11,j?.4:1);
+ for(let i=0;i<3;i++){
+ const arm=new T.Group();probe.add(arm);arm.rotation.y=i*2*Math.PI/3;
+ if(j){
+ arm.userData.deploy15=true;
+ mesh(arm,new T.BoxGeometry(4.04,.04,1.14),steel,2.66,0,0);
+ for(let k=0;k<8;k++)for(let side of [-1,1])mesh(arm,new T.BoxGeometry(.47,.064,.53),panel,.92+k*.5,0,side*.28);
+ }else{
+ const rtg=cyl(arm,.14,.95,-.89,dark);rtg.position.x=.83;
+ for(let k=0;k<8;k++)cyl(arm,.18,.03,-1.31+.12*k,steel).position.x=.83;
+ }
+ }
+ }else{
+
  cyl(pay,b,b*1.35,cy,gold);cyl(pay,b*1.01,b*.12,cy+b*.67,dark);
  if(/luna[139]$|vanguard/.test(L.id))mesh(pay,new T.SphereGeometry(b,24,16),steel,0,cy+b,0);
  else{
@@ -29579,6 +29675,8 @@ function archiveModel(L){
  const wing=new T.Group();pay.add(wing);wing.position.set(sign*b,cy,0);wing.userData.deploy15=true;
  for(let j=0;j<4;j++){mesh(wing,new T.BoxGeometry(b*.95,b*1.22,.06),panel,sign*b*(j+.5));mesh(wing,new T.BoxGeometry(b,.05,.07),steel,sign*b*(j+.5))}
  }
+ }
+
  }
  g.userData={stages,height:H,key:'archive',pay9:{size:b*8,y:cy}};
  return g;
@@ -29663,6 +29761,79 @@ function details(g){
  mesh(item,new T.BoxGeometry(.14,.55,.17),metal,1.88,1.6,0);
  }
  }
+
+ // Procedural launch hardware. Keep every attachment on its own jettisonable stage.
+ if(['saturn5','falcon9','falconheavy','starship','sls'].includes(key)){
+ const enamel=mat(0xe1e1dc,.5,.12),graphite=mat(0x242934,.57,.19),copper=mat(0xb66a36,.63,.23);
+ const tau=2*Math.PI;
+ function blocks(parent,m,items){
+ if(!items.length||!parent)return;
+ const group=new T.InstancedMesh(new T.BoxGeometry(1,1,1),m,items.length),q=new T.Object3D();
+ items.forEach(([a,r,y,w,h,d],i)=>{q.position.set(r*Math.sin(a),y,r*Math.cos(a));q.rotation.y=a;q.scale.set(w,h,d);q.updateMatrix();group.setMatrixAt(i,q.matrix)});
+ group.frustumCulled=false;parent.add(group);
+ }
+ function rib(parent,n,r,low,high,m){
+ blocks(parent,m,Array.from({length:n},(_,i)=>[tau*i/n,r,(low+high)/2,.013*r,high-low,.017*r]));
+ }
+ function conduit(parent,a,r,y,z,bore,m){
+ const pipe=cyl(parent,bore,z-y,(z+y)*.5,m);pipe.position.x=r*Math.sin(a);pipe.position.z=r*Math.cos(a);
+ const items=[];for(let j=y+.3;j<z;j+=Math.max(1.4,bore*16))items.push([a,r,j,bore*2.5,bore*.65,bore*2.35]);
+ blocks(parent,metal,items);
+ }
+ const core16=stage('s1');
+ if(key==='saturn5'){
+ // Painted country identifiers on the oxygen tank. Dynamic lettering, no brand texture.
+ const c=document.createElement('canvas');c.width=256;c.height=2048;
+ const ctx=c.getContext('2d');ctx.fillStyle='#b8241b';ctx.font='bold 166px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+ [...'UNITED STATES'].forEach((ch,i)=>ctx.fillText(ch,128,83+i*156));
+ const tex=new T.CanvasTexture(c);tex.anisotropy=4;
+ const ink=new T.MeshStandardMaterial({map:tex,transparent:true,depthWrite:false,roughness:.77});
+ for(let i=0;i<4;i++){
+ const a=i*tau/4+.36;
+ mesh(core16,new T.CylinderGeometry(5.045,5.045,10.6,18,1,true,a-.145,.29),ink,0,30.95);
+ }
+ rib(stage('s2'),104,5.018,43.5,46.5,enamel);
+ for(const a of [.42,3.56])conduit(stage('s2'),a,5.1,47,64,.115,enamel);
+ for(let i=0;i<2;i++)conduit(stage('s3'),i*Math.PI,3.36,73,81,.085,enamel);
+ }
+ if(key==='sls'){
+ rib(core16,128,4.24,44.55,50.86,copper);
+ for(const a of [.42,2.72])conduit(core16,a,4.37,3.5,45.1,.205,copper);
+ for(const y of [5,12.6,20.2,27.8,35.4,43,52,63.8])cyl(core16,4.221,.095,y,copper);
+ for(const b of g.userData.stages.find(s=>s.id==='srb')?.obj||[]){
+ for(const y of [10.7,19.9,29.1,38.3,47.5]){
+ cyl(b,1.885,.22,y,pale);cyl(b,1.894,.054,y,metal);
+ }
+ rib(b,44,1.86,2,3.85,enamel);
+ }
+ }
+ if(key==='starship'){
+ const ship16=stage('pay');
+ for(let i=1;i<20;i++)mesh(ship16,new T.CylinderGeometry(4.52,4.52,.055,48,1,true,0,Math.PI),metal,0,72.8+i*1.81);
+ const stiff=[],rails=[];
+ for(let i=0;i<48;i++){
+ const a=i*tau/48;stiff.push([a,4.55,7,.085,8.65,.135]);
+ if(i%3===0)rails.push([a,4.555,68,.13,4.4,.17]);
+ }
+ blocks(core16,metal,stiff);blocks(core16,pale,rails);
+ for(const a of [0,Math.PI]){for(let i=0;i<16;i++)rails.push([a,4.99,8+i*3.65,1.18,.105,.08]);}
+ blocks(core16,pale,rails.slice(16));
+ for(const a of [1.18,1.96])conduit(ship16,a,4.55,75,104,.074,metal);
+ }
+ if(key==='falcon9'||key==='falconheavy'){
+ const fast=[],pads=[];
+ for(let i=0;i<4;i++){
+ const a=tau*i/4+Math.PI/4;
+ pads.push([a,1.939,9.52,.32,1.57,.15],[a,1.96,1.45,.66,.3,.24]);
+ for(let j=0;j<2;j++)fast.push([a+(j?1:-1)*.088,1.929,5.15,.054,7.45,.088]);
+ }
+ blocks(core16,graphite,pads);blocks(core16,metal,fast);
+ for(const y of [37.59,41.91,42.43])cyl(core16,1.869,.055,y,metal);
+ conduit(stage('s2'),1.1,1.88,44,55,.05,pale);
+ conduit(core16,3.5,1.884,1.48,37.3,.048,enamel);
+ rib(core16,48,1.862,.47,1.18,graphite);
+ }
+ }
  for(const st of g.userData.stages)for(const o of st.obj){o.userData.base14=o.position.y;o.userData.bounds14=new T.Box3().setFromObject(o)}
 }
 function pad(P){
@@ -29678,7 +29849,9 @@ function pad(P){
  fragmentShader:`varying vec3 d;uniform vec3 low,hi;void main(){vec3 v=normalize(d);vec3 col=mix(low,hi,pow(max(v.y,0.),.47));gl_FragColor=vec4(col,1.);
  #include <encodings_fragment>
  }`}));
- world.add(sky);sky.renderOrder=-100;
+ world.add(sky);sky.renderOrder=-100;P.sky16=sky;
+ sky.material.transparent=true;sky.material.uniforms.alpha16={value:1};
+ sky.material.fragmentShader='uniform float alpha16;'+sky.material.fragmentShader.replace('vec4(col,1.)','vec4(col,alpha16)');
  world.fog=new T.FogExp2(daylight?0xb1cee0:0x1a253c,.00011);
  box(site,0,-1,0,18000,2,18000,ground);box(site,0,.08,0,174,.25,136,mat(0x858787));
  box(site,0,.18,200,14,.3,325,steel);
@@ -29709,9 +29882,52 @@ function pad(P){
  for(let i=0;i<88;i++){const sprite=new T.Sprite(new T.SpriteMaterial({map:texture,transparent:true,depthWrite:false,color:daylight?0xe5dfd4:0xa6a59e}));site.add(sprite);P.smoke.push(sprite)}
  P.puff=texture;
 }
+
+const drag16=new Map();
+const newCam16=()=>({orbit:new T.Quaternion(),look:new T.Quaternion(),zoom:1});
+const view16=()=>play.controls16||(play.controls16=newCam16());
+function reset16(){drag16.clear();if(play)play.controls16=newCam16()}
+function zoom16(k){const v=view16();v.zoom=Math.max(.27,Math.min(12000,v.zoom*k))}
+function orbit16(cam,aim){
+ const v=view16(),radius=cam.position.distanceTo(aim);
+ cam.quaternion.multiply(v.orbit);
+ cam.position.copy(aim).addScaledVector(vec(0,0,1).applyQuaternion(cam.quaternion),radius*v.zoom);
+ cam.quaternion.multiply(v.look);
+ cam.updateMatrixWorld(true);
+}
+function stage16(){
+ const surface=document.createElement('div');
+ surface.style.cssText='position:absolute;inset:0;z-index:-1;pointer-events:auto;touch-action:none;cursor:grab';
+ surface.setAttribute('aria-label','Drag to orbit, right drag to look, scroll or pinch to zoom. Double click to reset.');
+ panel.prepend(surface);drag16.clear();
+ surface.oncontextmenu=e=>e.preventDefault();
+ surface.ondblclick=reset16;
+ surface.addEventListener('wheel',e=>{e.preventDefault();e.stopPropagation();zoom16(Math.exp(Math.max(-1,Math.min(1,e.deltaY*(e.deltaMode?.04:.0018)))))},{passive:false});
+ surface.onpointerdown=e=>{
+ e.preventDefault();surface.setPointerCapture(e.pointerId);surface.style.cursor='grabbing';
+ drag16.set(e.pointerId,[e.clientX,e.clientY,e.button===2||e.shiftKey]);
+ };
+ surface.onpointermove=e=>{
+ const old=drag16.get(e.pointerId);if(!old)return;
+ const x=e.clientX,y=e.clientY,v=view16();
+ if(drag16.size>1){
+ const other=[...drag16].find(([id])=>id!==e.pointerId)[1];
+ zoom16(Math.max(4,Math.hypot(old[0]-other[0],old[1]-other[1]))/Math.max(4,Math.hypot(x-other[0],y-other[1])));
+ }else{
+ const k=Math.PI/Math.max(300,Math.min(W,Hscreen14()));
+ const q=old[2]?v.look:v.orbit;
+ if(!old[2])v.look.identity();
+ q.multiply(new T.Quaternion().setFromEuler(new T.Euler((old[1]-y)*k,(old[0]-x)*k,0,'YXZ'))).normalize();
+ }
+ drag16.set(e.pointerId,[x,y,old[2]]);
+ };
+ surface.onpointercancel=surface.onlostpointercapture=surface.onpointerup=e=>{drag16.delete(e.pointerId);surface.style.cursor='grab'};
+ const reset=document.createElement('button');reset.textContent='Reset camera';reset.title='Drag to orbit · right or Shift drag to look · scroll or pinch to zoom';reset.onclick=reset16;
+ field('[data-r=view]').after(reset);
+}
 function ground(P,t,s){
  const {world,cam,root,height:H,site}=P;
- P.g.position.y=0;const p=root.position;let h=Math.max(0,s.h)*1000;
+ P.plaque16.visible=false;P.g.position.y=0;const p=root.position;let h=Math.max(0,s.h)*1000;
  const lat=site[0]*rad,lon=site[1]*rad+SAT.gstime(new Date(clk.ms));
  const east=vec(-Math.sin(lon),Math.cos(lon),0),up=vec(Math.cos(lat)*Math.cos(lon),Math.cos(lat)*Math.sin(lon),Math.sin(lat)),north=vec().crossVectors(up,east);
  let eastM=0,northM=0;
@@ -29724,10 +29940,15 @@ function ground(P,t,s){
  p.set(eastM,h+H*.10,-northM);root.scale.setScalar(1);for(const [m,n] of P.surfaces)m.bumpScale=n;
  const along=vec(eastM,0,-northM).normalize();
  root.quaternion.setFromUnitVectors(vec(0,1,0),vec(0,1,0).addScaledVector(along,Math.min(1.7,Math.pow(Math.max(0,t)/100,1.7))).normalize());
- cam.position.set(.65*H,Math.max(2,H*.06),H*2.15);
- const aim=p.clone().addScaledVector(vec(0,1,0).applyQuaternion(root.quaternion),H*.34);
+ cam.position.copy(p).add(vec(.55*H,Math.max(-.04*H,-h),H*1.72));
+ const aim=p.clone().addScaledVector(vec(0,1,0).applyQuaternion(root.quaternion),H*.42);
  cam.fov=Math.max(.025,2*Math.atan(H*1.09/cam.position.distanceTo(aim))/rad);
- cam.aspect=W/Hscreen14();cam.updateProjectionMatrix();cam.lookAt(aim);
+ cam.aspect=W/Hscreen14();cam.fov=innerWidth<610?56:50;cam.updateProjectionMatrix();cam.lookAt(aim);orbit16(cam,aim);
+ if(cam.position.y<.5){
+ cam.position.y=.5;
+ cam.lookAt(aim);cam.quaternion.multiply(view16().look);
+ }
+ cam.updateMatrixWorld(true);
  for(const a of P.arms)a.rotation.y=-1.48*Math.min(1,Math.max(0,(t+5)/5));
  const firing=P.burn.length>0,solid=P.burn.some(b=>b[1]==='s');
  P.flash.position.copy(p);P.flash.intensity=firing?2.8+.4*Math.sin(t*25):0;
@@ -29740,7 +29961,17 @@ function ground(P,t,s){
  o.scale.set(sz*1.45,sz,1);o.material.opacity=Math.min(1,age)*.52*(1-age/23);
  });
  world.fog.density=.00011/(1+h/250);
- renderer.clear();renderer.render(world,cam);
+ P.sky16.position.copy(cam.position);P.sky16.material.uniforms.alpha16.value=(P.sun>0?1:.38)*Math.exp(-Math.max(h,cam.position.y)/22000);
+ renderer.clear();
+ if(P.sky16.material.uniforms.alpha16.value<.999){
+ const back=camera.clone(false),eq=v=>radec(Math.atan2(v.y,v.x)*12/Math.PI,Math.asin(Math.min(1,Math.max(-1,v.z)))/rad,1);
+ back.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(eq(east),eq(up),eq(north).negate())).multiply(cam.quaternion);
+ back.fov=cam.fov;back.updateProjectionMatrix();const obscurers=scene.children.filter(o=>o.visible&&o.renderOrder>4);
+ for(const o of obscurers)o.visible=false;
+ try{renderer.render(scene,back)}finally{for(const o of obscurers)o.visible=true}
+ renderer.clearDepth();
+ }
+ renderer.render(world,cam);
 }
 const Hscreen14=()=>H;
 
@@ -29748,8 +29979,10 @@ function end(){
  const P=play;if(!P)return;play=null;
  P.root.removeFromParent?.();if(P.root.parent)P.root.parent.remove(P.root);
  P.world.add(P.root);
- P.world.traverse(o=>{if(o.geometry&&o.geometry!==plumeGeo&&!o.isSprite)o.geometry.dispose();if(o.material&&!Array.isArray(o.material))o.material.dispose()});
- P.puff.dispose();panel.hidden=true;panel.innerHTML='';document.body.classList.remove('replay14');
+ const maps16=new Set();
+ P.world.traverse(o=>{if(o.material?.map?.userData?.tank16)maps16.add(o.material.map);if(o.geometry&&o.geometry!==plumeGeo&&!o.isSprite)o.geometry.dispose();if(o.material&&!Array.isArray(o.material))o.material.dispose()});
+ for(const map of maps16)map.dispose();
+ P.resize16?.disconnect();P.puff.dispose();panel.hidden=true;panel.innerHTML='';document.body.classList.remove('replay14');
  selected=null;hideTip();fly.follow=null;fly.anim=null;Object.assign(clk,P.saved.clock);
  Object.assign(state,{launches:P.saved.launches,models:P.saved.models});
  if($('#tLaunch'))$('#tLaunch').checked=state.launches;
@@ -29767,7 +30000,49 @@ function start(L){
  const original=L,record=history15[L.id];
  if(record&&!L.fl)L={...L,fl:archivePlan(L,record)};
  const R=archiveFlight(L,flightOf(original)),g=vehicle(L),root=new T.Group(),height=g.userData.height;
+ // Launcher markings use the launch family. Payload markings use the catalog agency.
+ const record16=history15[L.id],family=record16?.name||L.rocket||'';
+ const usa16=ROCKETS.flagFor('falcon9',L.date);
+ const launch16=/^(Atlas|Thor|Titan|Commercial Titan|Delta|Falcon|Vanguard|Juno|Jupiter|Pegasus|Vulcan|Minotaur|Athena|New Glenn|Space Shuttle|Saturn|Starship|SLS)/.test(family)?usa16:
+ /^(Soyuz|Vostok|Voskhod|Sputnik|Molniya|Proton|Angara)/.test(family)?(L.date<'1991-12-26'?'ussr':'russia'):
+ /^(Ariane|Vega)/.test(family)?'europe':/^(Chang|Kuaizhou|Lijian)/.test(family)?'china':
+ /^(LVM3|PSLV)/.test(family)?'india':/^(Mu-|H-II|H3-|M-V|Epsilon)/.test(family)?'japan':null;
+ const agency16=/^South Korea/.test(L.ag)?'korea':/^(CAS Space|ExPace)/.test(L.ag)?'china':/^Russian/.test(L.ag)?'russia':/^Arianespace/.test(L.ag)?'europe':/^(United Launch Alliance|Rocket Lab)/.test(L.ag)?usa16:/^(NASA|SpaceX|US(?: |$)|JPL)/.test(L.ag)?usa16:/^(USSR|OKB-1|Soviet)/.test(L.ag)?'ussr':
+ ({UAE:'uae',Israel:'israel',China:'china',CMSA:'china',Russia:'russia',India:'india',France:'france',ESA:'europe',Japan:'japan'})[L.ag.split(' ')[0]];
+ function mark16(parent,key){
+ if(!parent||!key)return;
+ let best=null,area=0;
+ parent.traverse(o=>{
+ const q=o.geometry?.parameters;
+ if(!q||!q.radiusTop||q.radiusTop!==q.radiusBottom||q.openEnded||q.height<.42*q.radiusTop||q.radialSegments<12)return;
+ if(q.radiusTop*q.height>area){area=q.radiusTop*q.height;best=o}
+ });
+ if(!best)return;
+ const {radiusTop:r,height:h}=best.geometry.parameters;
+ for(const angle of [.68,.68+Math.PI])ROCKETS.flag(best,r,Math.min(.18*h,h*.5-.33*r),Math.min(.68*r,h*.55),angle,key);
+ }
+ if(g.userData.key==='archive'){
+ const cores=g.userData.stages.filter(st=>st.id.startsWith('unit'));
+ const index=vehicles15[record16.v][1].findIndex(part=>part[0]===1);
+ mark16(cores[index]?.obj[0],launch16);
+ const fair=g.userData.stages.find(st=>st.id==='nose')?.obj[0];
+ const shell=fair?.children.find(o=>o.geometry?.type==='LatheGeometry');
+ if(shell){
+ const pts=shell.geometry.parameters.points,rr=pts[1].x,yy=(pts[1].y+pts[2].y)*.5;
+ for(const phi of [.3,.3+Math.PI])ROCKETS.flag(fair,rr,yy,Math.min(rr*.82,(pts[2].y-pts[1].y)*.72),phi,agency16||launch16);
+ }
+ }
+ const payload16=g.userData.pay9?.obj||g.userData.stages.find(st=>st.id==='pay')?.obj[0];
+ if(!['shuttle','starship'].includes(g.userData.key))mark16(payload16,agency16);
  details(g);root.add(g);
+ // A removable identification plaque, separate from historical markings.
+ const emblem16=agency16||launch16,plaque16=new T.Group();root.add(plaque16);plaque16.visible=false;
+ if(emblem16){
+ const rod=mesh(plaque16,new T.CylinderGeometry(.005,.005,.25,10),mat(0xadbac4),.125,0,0);rod.rotation.z=Math.PI/2;
+ const badge=new T.MeshBasicMaterial({map:ROCKETS.flagTex(emblem16),side:T.DoubleSide});
+ mesh(plaque16,new T.BoxGeometry(.176,.111,.006),mat(0x596572),.333,0,0);
+ for(const side of [-1,1])mesh(plaque16,new T.PlaneGeometry(.17,.102),badge,.333,0,side*.0035).rotation.y=side<0?Math.PI:0;
+ }
  if(['sls','shuttle'].includes(g.userData.key))g.rotation.y=1.25;
  const surfaces=[];
  g.traverse(o=>{if(o.material?.bumpMap){const m=o.material=o.material.clone();surfaces.push([m,m.bumpScale])}});
@@ -29777,7 +30052,7 @@ function start(L){
  const P=play={original,surfaces,L,R,site,world,root,g,height,saved,sun,cam:new T.PerspectiveCamera(40,1,.12,850000),known:!!R,
  acc:({saturn5:2.1,sls:5.6,shuttle:5.3,falcon9:3.7,starship:5.3})[code14(L)]||3.4,
  burns:schedule(L),burn:[],end:R?R.tEnd:120,auto:true,space:false,last:0,started:performance.now()};
- P.events=timeline14(L);
+ P.plaque16=plaque16;P.events=timeline14(L);
  if(R?.first){
  P.events=P.events.filter(e=>e[0]<R.first);
  P.events.push([R.first,'JPL samples begin']);
@@ -29796,30 +30071,67 @@ function start(L){
  const src=L.fl?.archive?null:L.fl?.url14?[L.fl.src,L.fl.url14]:sources[code14(L)];
  const ref=record?.fresh?'https://thespacedevs.com/llapi':record?'https://planet4589.org/space/gcat/':L.fl?.url14|| (L.page?'https://en.wikipedia.org/wiki/'+encodeURIComponent(L.page.replaceAll(' ','_')):L.ll2?'https://thespacedevs.com/llapi':'https://en.wikipedia.org/wiki/Timeline_of_Solar_System_exploration');
  const approximate=P.estimated=!L.ll2&&!LAUNCHES.find(a=>a[0]===L.id)?.[9]||L.ll2&&!L.sk.startsWith('ll2:');
- panel.innerHTML=`<div class="plate tele"><small id="phase14"></small><h2>${esc(decode(L.name))}</h2><div>${esc(decode(L.rocket||'Vehicle unlisted'))} · ${L.date}</div><div class="readout" id="clock14"></div><div id="prop14"></div>
- ${links15(L)}<details><summary>Site, accuracy & sources</summary>
+ panel.innerHTML=`<div class="plate tele"><div class="bar16"><div id="utc16" title="Drag to move · simulation time in UTC"></div><button id="home16" title="Reset panel" aria-label="Reset panel">↺</button><button id="fold16" aria-label="Toggle mission details" aria-expanded="true">−</button></div><div id="body16"><small id="phase14"></small><h2>${esc(decode(L.name))}</h2><div>${esc(decode(L.rocket||'Vehicle unlisted'))} · ${L.date}</div><div class="readout" id="clock14"></div><div id="prop14"></div>
+ ${links15(L)}<details><summary>Camera controls, site &amp; sources</summary><p>Drag to orbit the craft. Right-drag or Shift-drag to look around. Scroll or pinch to zoom. Double-click to reset the view. Drag the UTC clock to move this panel.</p>
+ ${emblem16?'<label><input id="flag16" type="checkbox" style="width:auto" checked> Payload plaque · '+ROCKETS.FLAGNAME[emblem16]+'</label>':''}
+ <p>Flags identify the launcher or the first listed mission partner. Added markings are illustrative. The UTC clock shows simulated time. Event precision varies by source.</p>
+ ${({juno:'https://www.jpl.nasa.gov/news/press_kits/juno/science/',cassinihuygens:'https://science.nasa.gov/mission/cassini/spacecraft/cassini-orbiter/',perseveranceingenu:'https://www.jpl.nasa.gov/news/press_kits/mars_2020/launch/mission/spacecraft/getting_to_mars/'})[L.id]?'<a target="_blank" rel="noopener" href="'+({juno:'https://www.jpl.nasa.gov/news/press_kits/juno/science/',cassinihuygens:'https://science.nasa.gov/mission/cassini/spacecraft/cassini-orbiter/',perseveranceingenu:'https://www.jpl.nasa.gov/news/press_kits/mars_2020/launch/mission/spacecraft/getting_to_mars/'})[L.id]+'">NASA spacecraft reference ↗</a>':''}
  ${credit15(L)}
  ${R?.first?'<p>Earth-relative NASA/JPL state vectors with interpolated motion. The ascent joins the first sample approximately. Coverage ends '+new Date(L.t+P.end*1000).toISOString().slice(0,19)+' UTC. Sampling can miss short maneuvers, close passes and local orbits. The final point may be a data cutoff.</p>':''}
  ${record?'<p>'+vehicles15[record.v][1].map(z=>escape15(z[1]+' · '+z[2]+' × '+z[6])).join('<br>')+'</p>':''}
  <p>${esc(decode(L.siteTxt||site[2]))} · ${site[0].toFixed(3)}°, ${site[1].toFixed(3)}°${approximate?' · Agency-based site estimate':''}. ${L.timed?new Date(L.t).toISOString().slice(11,19)+' UTC':'No time recorded · noon UTC used'}.</p>
  <p>${P.known?'Reconstructed from flight events and interpolated ascent. Engine timing and exhaust appearance are approximations.':P.burns.length?'Representative Falcon 9 configuration and propellant. Two-minute example ascent. Payload shape inferred from mission name.':'No mission profile. Generic vehicle and two-minute vertical ascent illustration only. No engine data inferred.'} Pad structures are illustrative. Solar distances and vehicle size are scaled for visibility. Catalog outcome · ${esc(OUTCOME[L.o]||'Unspecified')}.</p>
  <p>${esc(L.fl?.note||'')} ${esc(L.fl?.src||'')}</p><a href="${esc(ref)}" target="_blank" rel="noopener noreferrer">Launch record ↗</a> ${src?'<a target="_blank" rel="noopener noreferrer" href="'+src[1]+'">'+src[0]+' ↗</a>':''}
- </details></div>
+ </details></div><span id="size16" title="Drag to resize">◢</span></div>
  <div class="plate deck"><small id="event14"></small><input type="range" min="-12" max="${P.end}" step="any" value="-12" aria-label="Seconds from launch">
- <div class="keys"><button data-r="pause">Pause</button><select aria-label="Simulation rate">${RATES.filter(n=>n>0&&n<=(R?.first?31557600:604800)).map(n=>'<option value="'+n+'">'+n+'×</option>').join('')}</select><button data-r="next">Next event</button><button data-r="view">Solar view</button><button data-r="replay">Replay</button><button data-r="list">Launches</button><button data-r="end">Exit ×</button></div></div>`;
- field('select').onchange=e=>rateIdx(+e.target.value);
- field('input').oninput=e=>{clk.play=false;seek(+e.target.value)};
+ <div class="keys"><button data-r="pause">Pause</button><select aria-label="Simulation rate">${[...new Set([...RATES,.01,.05,.1,.25,.5,.75,1.25,1.5,2,3,4,5,8,15,20,30,45,90,120,180,300,600,1200,1800,7200,14400,21600,86400,172800])].sort((a,b)=>a-b).filter(n=>n>0&&n<=(R?.first?31557600:604800)).map(n=>'<option value="'+n+'">'+n+'×</option>').join('')}</select><button data-r="next">Next event</button><button data-r="view">Solar view</button><button data-r="replay">Replay</button><button data-r="list">Launches</button><button data-r="end">Exit ×</button></div></div>`;
+ const tele=field('.tele'),fold=field('#fold16'),speed=field('select');
+ speed.value='1';
+ speed.onchange=()=>{P.tick16=performance.now();P.speed16=+speed.value;rateIdx(RATES.includes(P.speed16)?P.speed16:1)};
+ for(const d of [-1,1]){
+ const b=document.createElement('button');b.textContent=d<0?'−':'+';
+ b.title=d<0?'Slower':'Faster';b.setAttribute('aria-label',b.title);b.style.flex='0 0 30px';
+ b.onclick=()=>{speed.selectedIndex=Math.max(0,Math.min(speed.length-1,speed.selectedIndex+d));speed.onchange()};
+ if(d<0)speed.before(b);else speed.after(b);
+ }
+ function clamp16(x,y){
+ const r=tele.getBoundingClientRect();
+ tele.style.left=Math.max(4,Math.min(innerWidth-r.width-4,x))+'px';
+ tele.style.top=Math.max(4,Math.min(innerHeight-r.height-4,y))+'px';
+ }
+ P.resize16=new ResizeObserver(()=>{if(tele.isConnected)clamp16(tele.offsetLeft,tele.offsetTop)});
+ P.resize16.observe(tele);P.resize16.observe(panel);
+ fold.onclick=()=>{const closed=tele.classList.toggle('fold16');fold.textContent=closed?'+':'−';fold.setAttribute('aria-expanded',String(!closed))};
+ field('#home16').onclick=()=>{tele.removeAttribute('style');if(tele.classList.contains('fold16'))fold.click()};
+ for(const id of ['#utc16','#size16']){
+ const h=field(id);
+ h.onpointerdown=e=>{
+ if(e.button!==0)return;
+ e.preventDefault();h.setPointerCapture(e.pointerId);
+ const r=tele.getBoundingClientRect(),x=e.clientX,y=e.clientY;
+ h.onpointermove=a=>{
+ if(!h.hasPointerCapture(a.pointerId))return;
+ const dx=a.clientX-x,dy=a.clientY-y;
+ if(id==='#utc16')clamp16(r.left+dx,r.top+dy);
+ else{tele.style.width=Math.max(252,r.width+dx)+'px';tele.style.height=Math.max(104,r.height+dy)+'px';tele.style.maxHeight='calc(100dvh - 12px)'}
+ };
+ };
+ }
+ field('input[type=range]').oninput=e=>{clk.play=false;seek(+e.target.value)};
  const phaseMenu=document.createElement('select');phaseMenu.setAttribute('aria-label','Jump to mission event');
  phaseMenu.style.maxWidth='125px';phaseMenu.innerHTML='<option value="">Jump to…</option>'+[[-12,'Countdown'],[0,'Liftoff'],[65,'Solar handoff'],...P.events,[P.end,'End of model']].filter(e=>e[0]<=P.end).sort((a,b)=>a[0]-b[0]).map(e=>'<option value="'+e[0]+'">'+fmt(e[0])+' · '+esc(e[1])+'</option>').join('');
  phaseMenu.onchange=()=>{if(phaseMenu.value!==''){seek(+phaseMenu.value);phaseMenu.value=''}};
  field('[data-r=next]').after(phaseMenu);
+ if(field('#flag16'))field('#flag16').onchange=e=>P.showFlag16=e.target.checked;
+ if(innerWidth<610||innerHeight<460)fold.click();
+ stage16();
  panel.onclick=e=>{
  const a=e.target.dataset.r;if(!a||!play)return;
  const t=(clk.ms-L.t)/1000;
  if(a==='end'||a==='list'){end();if(a==='list')document.getElementById('launchList14').click();return}
- if(a==='pause'){if(t>=P.end-.001){seek(-12);rateIdx(1);clk.play=true}else clk.play=!clk.play}
- if(a==='replay'){seek(-12);rateIdx(1);clk.play=true;P.started=performance.now()}
- if(a==='view'){if(P.space){seek(-12);rateIdx(1);clk.play=true}else{P.auto=false;switchView(true)}}
+ if(a==='pause'){P.tick16=performance.now();if(t>=P.end-.001){seek(-12);P.speed16=1;rateIdx(1);clk.play=true}else clk.play=!clk.play}
+ if(a==='replay'){seek(-12);P.speed16=1;rateIdx(1);clk.play=true;P.started=performance.now()}
+ if(a==='view'){if(P.space){seek(-12);P.speed16=1;rateIdx(1);clk.play=true}else{P.auto=false;switchView(true)}}
  if(a==='next'){const ev=[0,65,...P.events.map(e=>e[0]),P.end].filter(n=>n>t+.1&&n<=P.end).sort((a,b)=>a-b)[0];if(ev!=null)seek(ev);else seek(-12)}
  };
 }
@@ -29831,7 +30143,7 @@ function switchView(space){
  if(space){suppress14(P);updateLaunches()}
 }
 function suppress14(P){const M=flModels[P.L.id];if(M){M.root.visible=false;M.fire.visible=false}}
-function seek(t){const P=play;P.auto=true;clk.ms=P.L.t+t*1000;switchView(t>=65)}
+function seek(t){const P=play;P.tick16=performance.now();P.auto=true;clk.ms=P.L.t+t*1000;switchView(t>=65)}
 function before(){
  if(!play)return;const P=play;
  if(clk.ms>=P.L.t+P.end*1000){clk.ms=P.L.t+P.end*1000;clk.play=false}
@@ -29880,7 +30192,10 @@ function update(now){
  }
  if(payload?.kind==='webb')webbPose(payload.obj.userData.webb,webbState(L,clk.ms));
  const size=free&&P.apollo?19:free?Math.min(P.height,Math.max(P.height*.12,payload?.size||P.height*.32)):P.height;
- const scale=dist*.44/size;
+ P.plaque16.visible=!!free&&P.showFlag16!==false;
+ P.plaque16.scale.setScalar(size*(L.id==='juno'?.84:1));
+ P.plaque16.rotation.y=L.id==='juno'?Math.PI/3:0;
+ const scale=dist*.48/size;
  root.scale.setScalar(scale);
  for(const [m,n] of P.surfaces)m.bumpScale=n*scale;
  orientModel(root,pos,axis,r);
@@ -29895,18 +30210,19 @@ function update(now){
  target.copy(pos);
  }
  P.key.position.copy(eye).addScaledVector(axis,dist*.6).addScaledVector(r,dist);P.key.target.position.copy(pos);fcam.position.copy(eye);fcam.quaternion.setFromRotationMatrix(new T.Matrix4().lookAt(eye,target,axis));
- fcam.near=Math.max(1e-11,dist*.002);fcam.updateProjectionMatrix();fcam.updateMatrixWorld();
+ orbit16(fcam,target);fcam.near=Math.max(1e-11,dist*.0005);fcam.updateProjectionMatrix();fcam.updateMatrixWorld();
  }
  if(P.known&&t>=0&&t<65&&!P.space){const a=t/65;const e=a*a*(3-2*a);s.h=s.h*e+(1-e)*.0005*P.acc*t*t}
  if(now-P.last<60&&clk.play)return;
  P.last=now;
  const done=t>=P.end-.001;
  field('#phase14').textContent=(R?.first&&t>=R.first?'JPL · '+new Date(clk.ms).toISOString().slice(0,10):tier15(L))+' / '+(P.space?'Solar chase':(P.estimated?'Estimated site · ':'Ground · ')+P.site[2]);
+ field('#utc16').textContent='⠿ '+new Date(clk.ms).toISOString().slice(0,23).replace('T',' ')+' UTC';
  field('#clock14').textContent=fmt(t)+(t>=0?'  ·  '+(s.h<1?Math.round(Math.max(0,s.h||0)*1000)+' m':s.h.toLocaleString('en-US',{maximumFractionDigits:1})+' km'):'');
  field('#prop14').textContent=P.burn.length?[...new Set(P.burn.map(b=>prop[b[1]][0]))].join(' + '):!P.burns.length&&!P.known?'Fuel unknown · example ascent':t<0?'Awaiting ignition':'No modeled burn';
  const ev=P.events.filter(e=>e[0]<=t).at(-1);
  field('#event14').textContent=done?(R?.first?'End of JPL track · '+new Date(clk.ms).toISOString().slice(0,10):P.known?'End of flight model · '+(L.fl.arrTxt||L.name):'Illustration complete · no trajectory data'):t<0?'Countdown · '+(P.auto?'Auto handoff at T+65 s':'Solar view'):ev?(ev[3]?'≈ ':'')+ev[1]:t<65?'Liftoff · automatic solar handoff at T+65 s':'Ascent';
- field('input').value=t;field('select').value=String(RATES[clk.idx]);
+ field('input[type=range]').value=t;field('select').value=String(P.speed16??RATES[clk.idx]);
  field('[data-r=pause]').textContent=done?'Restart':clk.play?'Pause':'Play';
  field('[data-r=view]').textContent=P.space?'Back to pad':'Solar view';
 }
@@ -29917,6 +30233,7 @@ function draw(){
  if(P.R)P.R.at(t,s);
  ground(P,t,s);
 }
+document.addEventListener('visibilitychange',()=>{if(play)play.tick16=performance.now()});
 window.addEventListener('keydown',e=>{if(!play)return;if(e.code==='Escape'){end();e.stopImmediatePropagation()}else if(e.code==='Space'&&!e.target.closest('button,input,select')){e.preventDefault();e.stopImmediatePropagation();field('[data-r=pause]').click()}},true);
 function afterModels(){
  if(!play?.space)return;

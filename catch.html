@@ -94,6 +94,7 @@ function frame(now){
  const q=window.parent!==window&&document.referrer.startsWith(location.origin+'/')?parent.RayMap19?.rotation():null;
  if(q){const rest=cam.quaternion.clone();cam.quaternion.multiply(new T.Quaternion().fromArray(q));ren.render(scene,cam);cam.quaternion.copy(rest)}
  else ren.render(scene,cam);
+ if(parent!==window&&document.referrer.startsWith(location.origin+'/'))parent.MapProjection19?.draw(ren.domElement);
 }
 Promise.all([models19.get(T,'heavy',71,9),models19.get(T,'ship',50,9),models19.get(T,'tower',145,18)]).then(([a,b,c])=>{
  booster.add(a);ship.add(b);site.add(c);c.position.set(-30,0,0);models19.flag(T,booster,4.62,47);models19.flag(T,ship,4.64,22);

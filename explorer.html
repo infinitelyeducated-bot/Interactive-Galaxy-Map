@@ -21174,6 +21174,52 @@ const EQ2GAL = [[-0.0548755604,-0.8734370902,-0.4838350155],[0.4941094279,-0.444
    scene/camera: the celestial sphere seen from Earth (sky view, and the backdrop of the solar system view).
    solar/fcam:   the solar system in AU, ecliptic plane horizontal, for free flight. */
 const cv = $('#c');
+/* Phone owns every input and the simulation. Publish only the renderer's color buffer.
+   Called immediately after drawing, before WebGL can discard its backbuffer. */
+window.MapProjection19=(()=>{
+ let output=null,surface=null,context=null,frames=0;
+ function close(){
+   const win=output;
+   output=surface=context=null;frames=0;
+   try{if(win&&!win.closed)win.close()}catch{}
+ }
+ function active(){return !!output&&!output.closed}
+ function open(){
+   if(active())return true;
+   close();
+   output=window.open('about:blank','_blank','popup,width=1280,height=720');
+   return active();
+ }
+ function draw(source){
+   if(!active()){if(output)close();return}
+   if(!source||source.width<1||source.height<1)return;
+   try{
+     const doc=output.document;
+     if(!doc.body)return;
+     if(!surface||surface.ownerDocument!==doc||!surface.isConnected){
+       doc.title='Universe · Map display';
+       doc.documentElement.style.cssText='background:#000;width:100%;height:100%;overflow:hidden';
+       doc.body.style.cssText='margin:0;width:100%;height:100%;overflow:hidden;background:#000';
+       surface=doc.createElement('canvas');
+       surface.style.cssText='display:block;width:100%;height:100%;object-fit:contain;pointer-events:none';
+       doc.body.replaceChildren(surface);
+       context=surface.getContext('2d',{alpha:false,desynchronized:true});
+     }
+     if(surface.width!==source.width||surface.height!==source.height){
+       surface.width=source.width;surface.height=source.height;
+     }
+     context.drawImage(source,0,0);
+     frames++;
+   }catch{close()}
+ }
+ function main(source){
+   if(!active())return;
+   if(document.querySelector('dialog[open] iframe[title="Starbase booster catch"]'))return;
+   draw(source);
+ }
+ window.addEventListener('pagehide',close);
+ return Object.freeze({open,close,active,main,draw,count:()=>frames});
+})();
 const renderer = new THREE.WebGLRenderer({canvas:cv, antialias:true, powerPreference:'high-performance', logarithmicDepthBuffer:true});
 const PR = Math.min(window.devicePixelRatio||1, coarse?1.5:2);   // keeps the sky shader fast on phones
 renderer.setPixelRatio(PR); renderer.autoClear = false;
@@ -23803,7 +23849,7 @@ function frame(now){
   if(!globeEl.hidden&&tip.classList.contains('on')) globeRender(dt);
   if(tipObj&&tipObj.kind==='sys'&&tip.classList.contains('on')){ const oc=document.getElementById('tipOrb'); if(oc) drawOrbits(oc,tipObj,now); }
   if(galOpen&&gOrb&&gSel) drawOrbits(gOrb,gSel,now);
-  updateHUD(); updateClockUI();Range14.draw();
+  updateHUD(); updateClockUI();Range14.draw();window.MapProjection19.main(cv);
   requestAnimationFrame(frame);
 }
 /* ===================== v8: the sky from a place on Earth =====================
@@ -27419,7 +27465,7 @@ const _gq9=new THREE.Quaternion();
 
 /* ===== Names and popups inside the 3D picture (for headsets and side-by-side 3D) ===== */
 const IL9={pref:ar9get('lblin',true), force:false, active:false, pools:{sky:[],sol:[]}, cache:new Map(), pop:null, popKey:'', popT:0, ord:0};
-IL9.want=()=>IL9.pref&&((typeof SBS9!=='undefined'&&SBS9.on)||(typeof XR9!=='undefined'&&XR9.presenting()))||IL9.force;
+IL9.want=()=>!window.MapProjection19.active()&&(IL9.pref&&((typeof SBS9!=='undefined'&&SBS9.on)||(typeof XR9!=='undefined'&&XR9.presenting()))||IL9.force);
 function lbl9Tex(text,big){
   const key=(big?'B':'n')+text; let t=IL9.cache.get(key); if(t){ t.used=++IL9.ord; return t; }
   if(IL9.cache.size>220){ const arr=[...IL9.cache.entries()].sort((a,b)=>a[1].used-b[1].used); for(const [k,v] of arr.slice(0,60)){ v.tex.dispose(); IL9.cache.delete(k); } }

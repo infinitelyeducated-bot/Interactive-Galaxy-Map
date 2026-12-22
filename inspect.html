@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vehicle inspection</title>
+<style>body{margin:0;overflow:hidden;background:radial-gradient(ellipse at center,#26445c,#061121);font:15px system-ui;color:white}header{position:absolute;top:16px;left:16px;pointer-events:none}small{color:#bad4e8}footer{position:absolute;bottom:16px;right:16px}button{font:inherit;border:1px solid #7892ad;color:white;border-radius:9px;background:#0e253c;padding:8px;margin:2px}</style>
+<header><strong id="title19"></strong><br><small id="msg">Loading…</small></header>
+<footer><button id="spin">Pause rotation</button><button id="base">Underside</button><button id="front">Front</button></footer>
+<script src="./maps/flight19/three.min.js"></script><script src="./maps/flight19/OrbitControls.js"></script><script src="./maps/flight19/GLTFLoader.js"></script>
+<script>
+const T=THREE,scene=new T.Scene(),cam=new T.PerspectiveCamera(37,1,.005,50),r=new T.WebGLRenderer({alpha:true,antialias:true});
+const k=location.search.slice(1),label={heavy:'Super Heavy',ship:'Starship',tower:'Starbase tower',falcon:'Falcon 9 booster',upper:'Falcon 9 upper stage',dragon:'Crew Dragon',sic:'Saturn V · S-IC',sii:'Saturn V · S-II',sivb:'Saturn V · S-IVB',csm:'Apollo · command and service module'}[k];
+if(!label)throw Error('unknown part');document.getElementById('title19').textContent=label;
+r.setPixelRatio(Math.min(devicePixelRatio,2));r.outputEncoding=T.sRGBEncoding;r.toneMapping=T.ACESFilmicToneMapping;r.toneMappingExposure=.78;document.body.appendChild(r.domElement);
+const c=new T.OrbitControls(cam,r.domElement);c.autoRotate=true;c.autoRotateSpeed=1.2;c.minDistance=.07;c.maxDistance=12;c.enableDamping=true;
+onresize=()=>{r.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()};onresize();
+cam.position.set(1,.25,3.7);
+scene.add(new T.HemisphereLight(0xd5ebff,0xb3a08b,1.07));
+for(const [x,y,z,i] of [[4,4,4,1.65],[-4,1,-2,2.1],[1,-5,2,1.4]]){const l=new T.DirectionalLight(0xfff6ed,i);l.position.set(x,y,z);scene.add(l)}
+function rotate(v){c.autoRotate=v;document.getElementById('spin').textContent=v?'Pause rotation':'Rotate'}
+document.getElementById('spin').onclick=()=>rotate(!c.autoRotate);
+document.getElementById('base').onclick=()=>{rotate(false);c.target.set(0,-.95,0);cam.position.set(0,-1.85,.001)};
+document.getElementById('front').onclick=()=>{rotate(false);c.target.set(0,0,0);cam.position.set(0,0,3.7)};
+c.addEventListener('start',()=>rotate(false));
+new T.GLTFLoader().load('./maps/flight19/'+k+'.glb',({scene:g})=>{
+let count=0;g.traverse(o=>{if(o.isMesh){o.material.metalness=.38;count+=o.geometry.index.count/3}});
+document.getElementById('msg').textContent='Meshy · '+count.toLocaleString()+' triangles in web copy · drag to orbit';
+scene.add(g);r.setAnimationLoop(()=>{c.update();r.render(scene,cam)})},undefined,()=>document.getElementById('msg').textContent='Load failed · restart to retry');
+</script></html>

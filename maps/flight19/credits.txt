@@ -1,0 +1,15 @@
+Flight review 01 • Models and sources
+
+Ten original generated 3D assets made using Meshy 7.5 Ultra and Meshy 7 textures for Universe Explorer. Browser copies are simplified with gltfpack (meshoptimizer, Arseny Kapoulkine) and use reduced texture sizes. Three.js r128, OrbitControls and GLTFLoader are by the Three.js authors and distributed under the accompanying MIT LICENSE. Reference names identify the vehicles. No agency sponsorship or endorsement is implied.
+
+These are visual reconstructions. Geometry, markings, engine details and simulated effects are approximate. Flags are illustrative additions. Historical spacecraft details vary between missions. The same Super Heavy and ship geometry, simulated arms and illustrative timing are used across the three booster-only replays. The upper stage is followed only until separation. Select the flight report in each replay for the historical outcome.
+
+Apollo 11 • https://www.nasa.gov/mission/apollo-11/
+Crew Dragon • https://www.spacex.com/vehicles/dragon/
+Falcon 9 • https://www.spacex.com/vehicles/falcon-9/
+Starship • https://www.spacex.com/vehicles/starship/
+Flight 5 • https://www.spacex.com/launches/starship-flight-5/
+Flight 7 • https://spaceflightnow.com/2025/01/17/spacex-successfully-catches-super-heavy-booster-loses-starship-upper-stage-during-flight-7/
+Flight 8 • https://www.space.com/space-exploration/private-spaceflight/spacex-loses-starship-upper-stage-again-but-catches-giant-super-heavy-booster-during-flight-8-launch-video
+Orbital Earth • NASA Earth Observatory, Blue Marble Next Generation, July 2004. https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/
+Additional map, flight and media credits appear in the simulation panels.

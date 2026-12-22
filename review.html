@@ -23,55 +23,14 @@ list.forEach(([id,name],i)=>m.add(new Option((i+1)+' / '+name,id)));
 const opt=document.createElement('optgroup');opt.label='Inspect individual parts';
 for(const [id,name] of Object.entries({heavy:'Super Heavy',ship:'Starship',tower:'Starbase tower',falcon:'Falcon 9 booster',upper:'Falcon 9 upper stage',dragon:'Crew Dragon',sic:'Saturn V · S-IC',sii:'Saturn V · S-II',sivb:'Saturn V · S-IVB',csm:'Apollo CSM'}))opt.append(new Option('Inspect · '+name,'part-'+id));
 m.append(opt);const inspect=()=>m.value.startsWith('part-');
-const hardware={
- apollo11:[['sic','s1',0,0,42,10],['sii','s2',0,42,24.87,10],['sivb','s3',0,66.87,18.77,6.6],['csm','pay',0,91.4,10.9,3.9]],
- crewdragondemo2:[['falcon','s1',0,0,42.6,3.7],['upper','s2',0,40,17.6,3.7],['dragon','pay',1,61.2,4.5,3.9]]
-};
 const version=$('version'),catching=()=>m.value.startsWith('catch');
-let cleanup=()=>{},timer;
-function free(obj){obj.traverse(o=>{o.geometry?.dispose();if(o.material){for(const t of new Set(Object.values(o.material).filter(t=>t?.isTexture)))t.dispose();o.material.dispose()}})}
-async function upgrade(r){
- const parts=hardware[m.value],P=r.active;
- if(!parts){version.textContent='Original models';return}
- version.textContent='Loading Meshy…';
- const w=f.contentWindow;
- if(!w.flightTools19)w.flightTools19=Promise.all(['GLTFLoader','models'].map(name=>new Promise((resolve,reject)=>{
- const el=w.document.createElement('script');el.src='./maps/flight19/'+name+'.js';el.onload=resolve;el.onerror=reject;w.document.head.appendChild(el)
- })));
- try{await w.flightTools19}catch{version.textContent='Original fallback';return}
- if(P!==r.active)return;
- const {THREE,models19}=w;
- const loaded=await Promise.allSettled(parts.map(([k,id,i,y,h,w])=>models19.get(THREE,k,h,w)));
- if(P!==r.active||loaded.some(x=>x.status==='rejected')){
- for(const x of loaded)if(x.value)free(x.value);
- if(P===r.active)version.textContent='Original fallback';return
- }
- const nodes=parts.map(([,id,i])=>P.g.userData.stages.find(st=>st.id===id)?.obj[i]);
- if(nodes.includes(undefined)){loaded.forEach(x=>free(x.value));version.textContent='Original fallback';return}
- const jets=new Set(P.g.userData.rangeJets?.map(x=>x.jet));
- parts.forEach(([k,id,i,y,h,w],j)=>{
- const node=nodes[j],obj=loaded[j].value;
- node.traverse(o=>{if(o.isMesh&&!jets.has(o)&&o.geometry?.parameters?.thetaLength!==undefined&&o.geometry.parameters.thetaLength<1.7&&o.material?.map)return;if(o.isMesh&&!jets.has(o))o.layers.disable(0)});
- obj.position.y=y;node.add(obj);
- // Interstage fairings remain with the lower stage when the next engine is exposed.
- const cover=(top,bottom,len,base,color)=>{
- const shroud=new THREE.Mesh(new THREE.CylinderGeometry(top,bottom,len,64,1,true),new THREE.MeshStandardMaterial({color,side:THREE.DoubleSide,roughness:.62}));
- shroud.position.y=base+len/2-y;obj.add(shroud)
- };
- if(k==='sic')cover(5,5,5.4,41,0xeeeeea);
- if(k==='sii')cover(3.32,5,5.6,65.9,0xf3f3ef);
- if(k==='falcon')cover(1.86,1.86,3.9,41,0x15171c);
- if(k==='upper')cover(1.85,1.82,2.8,54.9,0xf2f2f2);
-
- if(['sic','falcon','sivb'].includes(k))models19.flag(THREE,obj,w*.518,h*.7);
- });
- if(P.L.id==='apollo11')P.g.userData.stages.find(st=>st.id==='s2').obj[1]?.traverse(o=>{if(o.isMesh)o.layers.disable(0)});
- cleanup=()=>loaded.forEach(x=>free(x.value));
- version.textContent='Meshy · '+parts.length+' parts';
+let timer;
+function upgrade(r){
+ const P=r.active;version.textContent=P.ready19?'Loading Meshy…':'Original models';
+ P.ready19?.then(label=>{if(r.active===P&&f.contentWindow.__explorer?.Range14===r)version.textContent=label});
 }
-
 function play(){
- clearInterval(timer);cleanup();cleanup=()=>{};s.textContent='Loading flight…';d.selectedIndex=0;
+ clearInterval(timer);s.textContent='Loading flight…';d.selectedIndex=0;
  try{d.value=localStorage.getItem(key())||'Unreviewed'}catch{}
 
  if(inspect()){version.textContent='Meshy · part review';s.textContent='Optimized model · decision saved on this device';return} if(catching()){version.textContent='Meshy · 3 parts';s.textContent='Booster only · shared reconstruction through catch · review saved locally';return}
@@ -86,7 +45,7 @@ function play(){
  catch{ s.textContent='Use Restart flight once the map is ready.' }
  } timer=setInterval(begin,250);begin()
 }
-function load(){clearInterval(timer);cleanup();cleanup=()=>{};s.textContent='Loading flight…';
+function load(){clearInterval(timer);s.textContent='Loading flight…';
  $('map').disabled=catching()||inspect();f.src=inspect()?'./inspect?'+m.value.slice(5):catching()?'./catch?flight='+m.value.slice(5)+'#'+m.value.slice(5):'./'+$('map').value}
 d.onchange=()=>{try{localStorage.setItem(key(),d.value)}catch{s.textContent='Browser storage unavailable'}};
 f.onload=play;$('map').onchange=load;m.onchange=$('restart').onclick=()=>{if(inspect()||f.src.includes('/inspect?')||catching()||f.src.includes('/catch?'))load();else play()};load();

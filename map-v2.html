@@ -27283,7 +27283,7 @@ const GL9=(()=>{
     if(!rs.some(r=>r.status==='fulfilled')) throw (rs.find(r=>r.status==='rejected')||{}).reason||new Error('The glasses took no command.'); }
   async function open(ask){
     if(T.devices.length&&T.devices.some(d=>d.opened)) return true;
-    if(!T.supported) throw new Error('This browser cannot read glasses. Use Chrome on an Android phone or a computer.');
+    if(!T.supported) throw new Error('This browser cannot read glasses. On Android use Universe Head View. Desktop browsers need WebHID.');
     let g=(await navigator.hid.getDevices()).filter(protoFor);
     if(!g.length&&ask) g=(await navigator.hid.requestDevice({filters:FILTERS})).filter(protoFor);
     if(!g.length) return false;
@@ -27309,6 +27309,74 @@ const GL9=(()=>{
     T.samples++; T.lastSample=performance.now(); }
   T.autoOpen=async()=>{ try{ if(!T.supported) return false; const g=(await navigator.hid.getDevices()).filter(protoFor); if(!g.length) return false; return await T.connect(false); }catch(e){ return false; } };
   if(T.supported) navigator.hid.addEventListener('connect',ev=>{ if(GLS.auto&&!T.connected&&protoFor(ev.device)) setTimeout(()=>T.connect(false).then(ok=>{ if(ok) toast('Glasses connected: '+T.name()+'. Look around to steer the view.'); }).catch(()=>{}),400); });
+  // Android delivers raw 64-byte RayNeo reports. Reuse the WebHID decoder and
+  // fusion so both transports rotate the sky, flight and headset in the same frame.
+  {
+    const webReady=T.ready, webRotation=T.getRotation, webCentre=T.recentre;
+    const base=new THREE.Quaternion(), held=new THREE.Quaternion();
+    let active=false,frozen=false,priorSteer=true,reacquiring=false;
+    function status(){
+      if(!active)return 'off';
+      if(T.samples<20)return 'waiting';
+      if(!webReady())return 'stale';
+      return frozen?'frozen':'tracking';
+    }
+    // Keep applying the last valid rotation during a gap, even in chase view.
+    T.ready=()=>active?T.connected&&T.samples>=20:webReady();
+    T.getRotation=out=>{
+      if(!active)return webRotation(out);
+      if(!frozen&&webReady())held.copy(webRotation(out)).premultiply(base).normalize();
+      return out.copy(held);
+    };
+    function center(){
+      if(!active)return 'off';
+      base.identity();held.identity();webCentre();return status();
+    }
+    T.recentre=()=>active?center():webCentre();
+    function begin(){
+      if(active)return status();
+      if(T.devices.length||T.connected)return 'busy';
+      priorSteer=GLS.steer;GLS.steer=true;active=true;frozen=false;
+      T.proto=RAYNEO;T.ctx={};T.samples=0;T.lastSample=0;T.connected=true;reacquiring=false;
+      T.q.identity();T.bias.set(0,0,0);center();T.onChange?.();return status();
+    }
+    function freeze(on){
+      if(active&&frozen!==!!on){
+        if(!on){base.copy(held);webCentre()}
+        frozen=!!on;
+      }
+      return status();
+    }
+    function feed(data){
+      if(!active||typeof data!=='string'||data.length>16384)return status();
+      let raw;
+      try{raw=atob(data)}catch{return status()}
+      if(!raw.length||raw.length%64)return status();
+      const packet=new Uint8Array(64);
+      for(let i=0;i<raw.length;i+=64){
+        if(raw.charCodeAt(i)!==153||raw.charCodeAt(i+1)!==101)continue;
+        if(T.samples&&performance.now()-T.lastSample>=1500&&!reacquiring){
+          base.copy(held);webCentre();T.ctx={};reacquiring=true;
+        }
+        for(let j=0;j<64;j++)packet[j]=raw.charCodeAt(i+j);
+        const s=RAYNEO.parse(packet,T.ctx);
+        if(s&&s.w.every(v=>Math.abs(v)<50)&&s.a.every(v=>Math.abs(v)<250)){
+          if(!T.samples&&Math.hypot(...s.a)>0.001)T.q.setFromUnitVectors(new V3(...s.a).normalize(),UPV);
+          if(T.samples<20&&Math.hypot(...s.w)<1.5*DEG)T.bias.lerp(new V3(...s.w),1/(1+T.samples));
+          integ(s);if(webReady())reacquiring=false;
+        }
+      }
+      return status();
+    }
+    function end(){
+      if(active){
+        active=false;frozen=false;GLS.steer=priorSteer;
+        T.ctx={};T.samples=0;T.lastSample=0;reset();
+      }
+      return status();
+    }
+    window.RayMap19=Object.freeze({begin,feed,freeze,center,end,status,rotation:()=>active&&T.ready()?T.getRotation(new THREE.Quaternion()).toArray():null});
+  }
   return T;
 })();
 
@@ -27475,7 +27543,7 @@ FEEL9.tick=()=>{ if(!FEEL9.on) return; const p=document.querySelector('#feel9 [d
   d.innerHTML='<summary><svg class="i" viewBox="0 0 24 24"><path d="M2 9h20v6a2 2 0 0 1-2 2h-4l-2-3-2 3H4a2 2 0 0 1-2-2z"/></svg>Glasses, headsets and 3D<svg class="i chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>'+
   '<div class="body">'+
   '<div class="arrow"><button id="glConn" class="act">Connect glasses</button><span id="glStat">Not connected</span></div>'+
-  '<p class="arnote" id="glNote">Works in Chrome on Android or a computer, with the glasses plugged in by USB-C. Reads RayNeo GT, GT Max and Air, XREAL Air, Air 2, Air 2 Pro and Air 2 Ultra, and Rokid Air and Max. VITURE and XREAL One cannot be read by a web page. Untested on real glasses so far.</p>'+
+  '<p class="arnote" id="glNote">On Android, use the <a href="./head-view" target="_blank" rel="noopener">Universe Head View app</a>. On desktop use a WebHID browser and a USB data cable. Experimental device profiles include RayNeo GT and Air, XREAL Air, Air 2, Air 2 Pro and Air 2 Ultra, and Rokid Air and Max. VITURE and XREAL One cannot be read by a web page. Untested on real glasses so far.</p>'+
   `<label class="t">Glasses steer the view <input type="checkbox" class="sw" id="tGlSteer"${GLS.steer?' checked':''}></label>`+
   `<label class="t">Reconnect glasses by themselves <input type="checkbox" class="sw" id="tGlAuto"${GLS.auto?' checked':''}></label>`+
   '<div class="arrow"><button id="glRe" class="act">Recentre the view</button></div>'+
@@ -27497,8 +27565,8 @@ FEEL9.tick=()=>{ if(!FEEL9.on) return; const p=document.querySelector('#feel9 [d
   on('tLbl9',v=>{ IL9.pref=v; ar9set('lblin',v); });
   const conn=document.getElementById('glConn');
   conn.addEventListener('click',async()=>{
-    if(GL9.connected){ await GL9.disconnect(); toast('Glasses disconnected.'); return; }
-    if(!GL9.supported){ toast('This browser cannot read glasses. Use Chrome on an Android phone or a computer.'); return; }
+    if(window.RayMap19?.status()!=='off'){toast('Use Unlock in the phone toolbar to stop steering.');return;} if(GL9.connected){ await GL9.disconnect(); toast('Glasses disconnected.'); return; }
+    if(!GL9.supported){ toast('This browser cannot read glasses. On Android use Universe Head View. Desktop browsers need WebHID.'); return; }
     try{ const ok=await GL9.connect(true); if(ok) toast('Glasses connected: '+GL9.name()+'. Hold your head still for a moment, then look around.'); else toast('No glasses were picked.'); }
     catch(err){ toast(String(err&&err.message||err)); } });
   document.getElementById('glRe').addEventListener('click',()=>{ if(GL9.connected){ GL9.recentre(); toast('Recentred.'); } else toast('Connect glasses first.'); });
@@ -27954,7 +28022,7 @@ const HELP9=[
   ['Hold the phone sideways','Settings > Phone view turns sideways with the phone keeps the real horizon level, and names stay level too.'],
   ['Zoom','Pinch still zooms while the phone steers.']]],
  ['glass','Video glasses (RayNeo, XREAL, Rokid)',[
-  ['Connect','Plug the glasses in by USB-C, then Settings > Glasses, headsets and 3D > Connect glasses. Works in Chrome on Android or a computer.'],
+  ['Connect','Plug the glasses in by USB-C, then Settings > Glasses, headsets and 3D > Connect glasses. On Android, open Universe Head View and tap Lock view. Desktop browsers need WebHID.'],
   ['Steer with your head','Glasses steer the view: turn your head and the view turns. Dragging on the screen moves where straight ahead is.'],
   ['Recentre','Press Recentre the view in Settings, or the Recentre big button on the top row, to make where you look now straight ahead.'],
   ['Buttons by feel','Big buttons you can press by feel: top row Sky, Solar, Recentre and Menu. Left and right sides Play and Close. Bottom row Zoom out, Pick and Zoom in. Pick takes whatever is under the crosshair in the middle.'],
@@ -30045,7 +30113,7 @@ function orbit16(cam,aim){
  const v=view16(),radius=cam.position.distanceTo(aim);
  cam.quaternion.multiply(v.orbit);
  cam.position.copy(aim).addScaledVector(vec(0,0,1).applyQuaternion(cam.quaternion),radius*v.zoom);
- cam.quaternion.multiply(v.look);
+ cam.quaternion.multiply(v.look);if(DIR9.glassesOn())cam.quaternion.multiply(GL9.getRotation(_gq9));
  cam.updateMatrixWorld(true);
 }
 // Media is requested from its publisher only when the visitor opens the player.
@@ -30237,7 +30305,7 @@ function ground(P,t,s){
  cam.aspect=W/Hscreen14();cam.fov=innerWidth<610?56:50;cam.updateProjectionMatrix();cam.lookAt(aim);orbit16(cam,aim);
  if(cam.position.y<.5){
  cam.position.y=.5;
- cam.lookAt(aim);cam.quaternion.multiply(view16().look);
+ cam.lookAt(aim);cam.quaternion.multiply(view16().look);if(DIR9.glassesOn())cam.quaternion.multiply(GL9.getRotation(_gq9));
  }
  cam.updateMatrixWorld(true);
  for(const a of P.arms)a.rotation.y=-1.48*Math.min(1,Math.max(0,(t+5)/5));

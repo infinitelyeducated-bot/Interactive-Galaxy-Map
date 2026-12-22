@@ -29458,15 +29458,74 @@ const sourceSite=L=>LSITES[L.sk];
 const decode=s=>String(s||'').replaceAll('&amp;','&').replaceAll('&#39;',"'").replaceAll('&quot;','"');
 let search='',only=false,refresh=null;
 document.addEventListener('launch-update14',()=>queueMicrotask(()=>refresh?.()));
+const hardware19={
+ apollo11:[['sic','s1',0,0,42,10],['sii','s2',0,42,24.87,10],['sivb','s3',0,66.87,18.77,6.6],['csm','pay',0,91.4,10.9,3.9]],
+ crewdragondemo2:[['falcon','s1',0,0,42.6,3.7],['upper','s2',0,40,17.6,3.7],['dragon','pay',1,61.2,4.5,3.9]]
+};
+function free19(obj){obj.traverse(o=>{o.geometry?.dispose();if(o.material){for(const t of new Set(Object.values(o.material).filter(t=>t?.isTexture)))t.dispose();o.material.dispose()}})}
+async function upgrade19(P,version){
+ const parts=hardware19[P.L.id];
+ if(!parts){version.textContent='Original models';return}
+ version.textContent='Loading Meshy…';
+ const w=window;
+ if(!w.flightTools19)w.flightTools19=Promise.all(['GLTFLoader','models'].map(name=>new Promise((resolve,reject)=>{
+ const el=w.document.createElement('script');el.src='./maps/flight19/'+name+'.js';el.onload=resolve;el.onerror=reject;w.document.head.appendChild(el)
+ })));
+ try{await w.flightTools19}catch{w.flightTools19=null;version.textContent='Original fallback';return}
+ if(P!==play)return;
+ const {THREE,models19}=w;
+ const loaded=await Promise.allSettled(parts.map(([k,id,i,y,h,w])=>models19.get(THREE,k,h,w)));
+ if(P!==play||loaded.some(x=>x.status==='rejected')){
+ for(const x of loaded)if(x.value)free19(x.value);
+ if(P===play)version.textContent='Original fallback';return
+ }
+ const nodes=parts.map(([,id,i])=>P.g.userData.stages.find(st=>st.id===id)?.obj[i]);
+ if(nodes.includes(undefined)){loaded.forEach(x=>free19(x.value));version.textContent='Original fallback';return}
+ const jets=new Set(P.g.userData.rangeJets?.map(x=>x.jet));
+ parts.forEach(([k,id,i,y,h,w],j)=>{
+ const node=nodes[j],obj=loaded[j].value;
+ node.traverse(o=>{if(o.isMesh&&!jets.has(o)&&o.geometry?.parameters?.thetaLength!==undefined&&o.geometry.parameters.thetaLength<1.7&&o.material?.map)return;if(o.isMesh&&!jets.has(o))o.layers.disable(0)});
+ obj.position.y=y;node.add(obj);
+ // Interstage fairings remain with the lower stage when the next engine is exposed.
+ const cover=(top,bottom,len,base,color)=>{
+ const shroud=new THREE.Mesh(new THREE.CylinderGeometry(top,bottom,len,64,1,true),new THREE.MeshStandardMaterial({color,side:THREE.DoubleSide,roughness:.62}));
+ shroud.position.y=base+len/2-y;obj.add(shroud)
+ };
+ if(k==='sic')cover(5,5,5.4,41,0xeeeeea);
+ if(k==='sii')cover(3.32,5,5.6,65.9,0xf3f3ef);
+ if(k==='falcon')cover(1.86,1.86,3.9,41,0x15171c);
+ if(k==='upper')cover(1.85,1.82,2.8,54.9,0xf2f2f2);
+
+ if(['sic','falcon','sivb'].includes(k))models19.flag(THREE,obj,w*.518,h*.7);
+ });
+ if(P.L.id==='apollo11')P.g.userData.stages.find(st=>st.id==='s2').obj[1]?.traverse(o=>{if(o.isMesh)o.layers.disable(0)});
+ P.cleanup19=()=>loaded.forEach(x=>free19(x.value));
+ version.textContent='Meshy · '+parts.length+' parts';
+}
+
+
+const returns19=[[5,'B12','2024-10-13'],[7,'B14','2025-01-16'],[8,'B15','2025-03-06']];
+function catch19(n){
+ if(!returns19.some(x=>x[0]===n))return;
+ const dlg=document.createElement('dialog');
+ dlg.style.cssText='background:#071222;border:1px solid #547185;border-radius:14px;padding:0;color:white;width:96vw;height:94dvh;max-width:96vw;max-height:94dvh;overflow:hidden';
+ dlg.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;padding:5px 12px;height:48px;box-sizing:border-box"><b>Super Heavy · Flight '+n+'</b><button type="button" style="width:auto;color:white;background:#143552;padding:6px 12px;border:1px solid #669fc5;border-radius:7px">Close ×</button></div><iframe title="Starbase booster catch" style="display:block;border:0;width:100%;height:calc(100% - 48px)" allowfullscreen></iframe>';
+ document.body.append(dlg);dlg.querySelector('button').onclick=()=>dlg.close();
+ dlg.onclose=()=>dlg.remove();dlg.showModal();dlg.querySelector('iframe').src='./catch?flight='+n+'#'+n;
+}
 function catalog(main){
- main.innerHTML='<small>Flight archive</small><h2>Watch a launch</h2><div class="line"><input type="search" aria-label="Search launches" placeholder="Mission, date, rocket, site or agency"><label><input type="checkbox"> Detailed timelines & tracks</label></div><p id="launchCount14"></p><div class="cards" id="launchResults14"></div>';
+ main.innerHTML='<small>Flight archive</small><h2>Watch a launch</h2><div class="line"><input type="search" aria-label="Search launches" placeholder="Mission, date, rocket, site or agency"><label><input type="checkbox"> Detailed timelines & tracks</label></div><div id="returns19" style="display:flex;gap:5px;flex-wrap:wrap;margin:8px 0"></div><p id="launchCount14"></p><div class="cards" id="launchResults14"></div>';
  const input=main.querySelector('input'),check=main.querySelector('[type=checkbox]'),list=main.querySelector('#launchResults14');
  input.value=search;check.checked=only;let count=30;
  function draw(){
  const words=search.trim().toLowerCase().split(/\s+/);
- const found=launches.filter(L=>(!only||L.fl||paths15[L.id]||lunar15[L.id]||history15[L.id]?.events)&&words.every(w=>launchHay(L).toLowerCase().includes(w))).sort((a,b)=>Number(b.name.toLowerCase()===search.toLowerCase())-Number(a.name.toLowerCase()===search.toLowerCase())||Number(!!b.fl)-Number(!!a.fl)||b.t-a.t);
+ const choices=returns19.filter(([n,b,date])=>words.every(w=>('spacex starship super heavy superheavy starbase texas booster catch landing return meshy flight '+n+' '+b+' '+date).toLowerCase().includes(w)));
+ const strip=main.querySelector('#returns19');
+ strip.innerHTML=choices.map(([n,b,date])=>'<button type="button" class="act" style="width:auto" data-catch="'+n+'" title="'+date+' · '+b+' · illustrative reconstruction">Booster catch · Flight '+n+'</button>').join('')+'<a style="align-self:center;color:#90deff" target="_blank" rel="noopener" href="./review">Review models ↗</a>';
+ strip.onclick=e=>{const id=e.target.closest('[data-catch]')?.dataset.catch;if(id)catch19(+id)};
+ const found=launches.filter(L=>(!only||L.fl||paths15[L.id]||lunar15[L.id]||history15[L.id]?.events)&&words.every(w=>(launchHay(L)+(hardware19[L.id]?' Meshy':'')).toLowerCase().includes(w))).sort((a,b)=>Number(b.name.toLowerCase()===search.toLowerCase())-Number(a.name.toLowerCase()===search.toLowerCase())||Number(!!b.fl)-Number(!!a.fl)||b.t-a.t);
  main.querySelector('#launchCount14').textContent=found.length+' of '+launches.length+' catalog launches · '+found.filter(l=>paths15[l.id]).length+' JPL tracks · '+found.filter(l=>tracks18(l).length).length+' with recordings. Search “sync”, “audio”, “video” or “JPL”.';
- list.innerHTML=found.slice(0,count).map(L=>'<button class="tile" data-lid="'+esc(L.id)+'"><small>'+L.date+' · '+tier15(L)+(tracks18(L).some(t=>t[5]!=null)?' · ◷ Sync':tracks18(L).length?' · ▶ Recording':extra18[L.id]||history15[L.id]?.video||L.ll2?.video?' · ▶ Video':'')+'</small><b>'+esc(decode(L.name))+'</b>'+esc(decode(L.rocket||'Vehicle unlisted'))+'<div>'+esc(decode(L.siteTxt||sourceSite(L)?.[2]||'Site unavailable'))+'</div></button>').join('')+(found.length>count?'<button data-more>More launches ↓</button>':'');
+ list.innerHTML=found.slice(0,count).map(L=>'<button class="tile" data-lid="'+esc(L.id)+'"><small>'+L.date+(hardware19[L.id]?' · Meshy':'')+' · '+tier15(L)+(tracks18(L).some(t=>t[5]!=null)?' · ◷ Sync':tracks18(L).length?' · ▶ Recording':extra18[L.id]||history15[L.id]?.video||L.ll2?.video?' · ▶ Video':'')+'</small><b>'+esc(decode(L.name))+'</b>'+esc(decode(L.rocket||'Vehicle unlisted'))+'<div>'+esc(decode(L.siteTxt||sourceSite(L)?.[2]||'Site unavailable'))+'</div></button>').join('')+(found.length>count?'<button data-more>More launches ↓</button>':'');
  }
  refresh=()=>{if(list.isConnected)draw()};
  input.oninput=check.onchange=()=>{search=input.value;only=check.checked;count=30;draw()};
@@ -30218,7 +30277,7 @@ function end(){
  const maps16=new Set();
  P.world.traverse(o=>{if(o.material?.map?.userData?.tank16)maps16.add(o.material.map);if(o.geometry&&o.geometry!==plumeGeo&&!o.isSprite)o.geometry.dispose();if(o.material&&!Array.isArray(o.material))o.material.dispose()});
  for(const map of maps16)map.dispose();
- P.terrain19?.dispose();P.terrain19=null;cancelAnimationFrame(P.draw19);P.close18?.();P.resize16?.disconnect();P.puff.dispose();panel.hidden=true;panel.innerHTML='';document.body.classList.remove('replay14');
+ P.cleanup19?.();P.terrain19?.dispose();P.terrain19=null;cancelAnimationFrame(P.draw19);P.close18?.();P.resize16?.disconnect();P.puff.dispose();panel.hidden=true;panel.innerHTML='';document.body.classList.remove('replay14');
  selected=null;hideTip();fly.follow=null;fly.anim=null;Object.assign(clk,P.saved.clock);
  Object.assign(state,{launches:P.saved.launches,models:P.saved.models});
  if($('#tLaunch'))$('#tLaunch').checked=state.launches;
@@ -30308,7 +30367,7 @@ function start(L){
  const ref=record?.fresh?'https://thespacedevs.com/llapi':record?'https://planet4589.org/space/gcat/':L.fl?.url14|| (L.page?'https://en.wikipedia.org/wiki/'+encodeURIComponent(L.page.replaceAll(' ','_')):L.ll2?'https://thespacedevs.com/llapi':'https://en.wikipedia.org/wiki/Timeline_of_Solar_System_exploration');
  const approximate=P.estimated=!L.ll2&&!LAUNCHES.find(a=>a[0]===L.id)?.[9]||L.ll2&&!L.sk.startsWith('ll2:');
  panel.innerHTML=`<div class="plate tele"><div class="bar16"><div id="utc16" title="Drag to move · simulation time in UTC"></div>${tracks18(L).length?'<button id="open18" aria-expanded="false" title="Open recording from external publisher or YouTube">▶ Media</button>':''}<button id="home16" title="Reset panel" aria-label="Reset panel">↺</button><button id="fold16" aria-label="Toggle mission details" aria-expanded="true">−</button></div><div id="body16"><small id="phase14"></small><h2>${esc(decode(L.name))}</h2><div>${esc(decode(L.rocket||'Vehicle unlisted'))} · ${L.date}</div><div class="readout" id="clock14"></div><div id="prop14"></div>
- ${links15(L)}<details><summary>Camera controls, site &amp; sources</summary><p>Earth · <a target="_blank" rel="noopener" href="https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/">NASA Earth Observatory, Blue Marble Next Generation</a> · July 2004, resampled. Launch terrain · <a target="_blank" rel="noopener" href="https://cloudless.eox.at/">EOxCloudless by EOX IT Services GmbH</a> (contains modified Copernicus Sentinel data 2017), tiled and projected under <a target="_blank" rel="noopener" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Reference scenery with simulated cloud detail. It does not depict conditions on the day of flight.</p><p>Drag to orbit the craft. Right-drag or Shift-drag to look around. Scroll or pinch to zoom. Double-click to reset the view. Drag the UTC clock to move this panel.</p>
+ ${hardware19[L.id]?'<small id="model19">Loading Meshy…</small> · <a href="./maps/flight19/credits.txt" target="_blank" rel="noopener">Model credits</a><br>':''}${links15(L)}<details><summary>Camera controls, site &amp; sources</summary><p>Earth · <a target="_blank" rel="noopener" href="https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/">NASA Earth Observatory, Blue Marble Next Generation</a> · July 2004, resampled. Launch terrain · <a target="_blank" rel="noopener" href="https://cloudless.eox.at/">EOxCloudless by EOX IT Services GmbH</a> (contains modified Copernicus Sentinel data 2017), tiled and projected under <a target="_blank" rel="noopener" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Reference scenery with simulated cloud detail. It does not depict conditions on the day of flight.</p><p>Drag to orbit the craft. Right-drag or Shift-drag to look around. Scroll or pinch to zoom. Double-click to reset the view. Drag the UTC clock to move this panel.</p>
  ${emblem16?'<label><input id="flag16" type="checkbox" style="width:auto" checked> Payload plaque · '+ROCKETS.FLAGNAME[emblem16]+'</label>':''}
  <p>Flags identify the launcher or the first listed mission partner. Added markings are illustrative. The UTC clock shows simulated time. Event precision varies by source.</p>
  ${({juno:'https://www.jpl.nasa.gov/news/press_kits/juno/science/',cassinihuygens:'https://science.nasa.gov/mission/cassini/spacecraft/cassini-orbiter/',perseveranceingenu:'https://www.jpl.nasa.gov/news/press_kits/mars_2020/launch/mission/spacecraft/getting_to_mars/'})[L.id]?'<a target="_blank" rel="noopener" href="'+({juno:'https://www.jpl.nasa.gov/news/press_kits/juno/science/',cassinihuygens:'https://science.nasa.gov/mission/cassini/spacecraft/cassini-orbiter/',perseveranceingenu:'https://www.jpl.nasa.gov/news/press_kits/mars_2020/launch/mission/spacecraft/getting_to_mars/'})[L.id]+'">NASA spacecraft reference ↗</a>':''}
@@ -30370,6 +30429,10 @@ function start(L){
  if(a==='view'){if(P.space){seek(-12);P.speed16=1;rateIdx(1);clk.play=true}else{P.auto=false;switchView(true)}}
  if(a==='next'){const ev=[0,65,...P.events.map(e=>e[0]),P.end].filter(n=>n>t+.1&&n<=P.end).sort((a,b)=>a-b)[0];if(ev!=null)seek(ev);else seek(-12)}
  };
+ if(hardware19[L.id]){
+ const label=field('#model19');
+ P.ready19=upgrade19(P,label).catch(()=>{label.textContent='Original fallback'}).then(()=>label.textContent);
+ }
 }
 function switchView(space){
  const P=play;if(P.space===space)return;

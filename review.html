@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flight review · 01</title>
+<style>
+body{margin:0;background:#071222;color:#eaf5ff;font:15px system-ui;display:flex;flex-direction:column;height:100dvh}
+header{padding:10px 14px;display:flex;align-items:center;gap:9px;flex-wrap:wrap;border-bottom:1px solid #36516b}
+b{color:#82e1ff}select,button{font:inherit;padding:6px 10px;background:#102742;border:1px solid #476584;border-radius:7px;color:inherit;cursor:pointer;max-width:100%}
+button{background:#93e5ff;color:#061225;font-weight:600}small{color:#bad0e4}iframe{width:100%;flex:1;border:none}
+</style>
+<header><b>01 / Flight review</b><small>Original models</small>
+<select aria-label="Mission" id="mission"></select><button id="restart">Restart flight</button>
+<select aria-label="Map" id="map"><option value="explorer">Explorer</option><option value="map-v2">Map V2</option></select>
+<select aria-label="Local review decision" id="decision"><option>Unreviewed</option><option>Keep</option><option>Rework</option></select>
+<small id="status" role="status"></small>
+</header>
+<iframe title="Flight simulation" allowfullscreen></iframe>
+<script>
+const list=[['apollo11','Apollo 11'],['crewdragondemo2','Crew Dragon Demo-2'],['artemisi','Artemis I'],['jameswebbspacetele','Webb'],['perseveranceingenu','Perseverance'],['dartliciacube','DART'],['cassinihuygens','Cassini'],['psyche','Psyche'],['europaclipper','Europa Clipper'],['lucy','Lucy']];
+const $=id=>document.getElementById(id),m=$('mission'),d=$('decision'),f=document.querySelector('iframe'),s=$('status'),key=()=>'baseline01-'+$('map').value+'-'+m.value;
+list.forEach(([id,name],i)=>m.add(new Option((i+1)+' / '+name,id)));
+let timer;
+function play(){
+ clearInterval(timer);s.textContent='Loading flight…';d.selectedIndex=0;
+ try{d.value=localStorage.getItem(key())||'Unreviewed'}catch{}
+ let n=0;
+ function begin(){
+ if(++n>120){clearInterval(timer);s.textContent='Flight unavailable. Try Restart flight.';return}
+ const u=f.contentWindow.__explorer,r=u?.Range14,l=u?.launches?.find(x=>x.id===m.value);
+ if(!r||!l)return;
+ clearInterval(timer);
+ try{if(r.active)r.end();r.start(l);const end=r.active.end;
+ s.textContent='Track ends at T+'+Number(end).toLocaleString()+' s · Coverage may end before mission completion · Decisions saved on this device'}
+ catch{ s.textContent='Use Restart flight once the map is ready.' }
+ } timer=setInterval(begin,250);begin()
+}
+function load(){clearInterval(timer);s.textContent='Loading map…';f.src='./'+$('map').value}
+d.onchange=()=>{try{localStorage.setItem(key(),d.value)}catch{s.textContent='Browser storage unavailable'}};
+f.onload=play;$('map').onchange=load;m.onchange=$('restart').onclick=play;load();
+</script></html>
+

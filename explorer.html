@@ -21568,11 +21568,12 @@ function ringTexture(){
 
 /* ---------- Build the solar system scene ---------- */
 const sphereGeo = new THREE.SphereGeometry(1, 64, 32);
+const earthGeo19=new THREE.SphereGeometry(1,coarse?192:384,coarse?96:192);
 for(const b of bodies){
   b.group=new THREE.Group(); b.tiltG=new THREE.Group(); b.tiltG.rotation.x=(b.key==='earth'?-1:1)*b.tilt*D2R;   // axial tilt about the vernal equinox line; Earth's north pole leans toward ecliptic longitude 90°
   const map=planetTexture(b.key);
   const mat=b.key==='sun'?new THREE.MeshBasicMaterial({map}):new THREE.MeshStandardMaterial({map,roughness:1,metalness:0});
-  b.mesh=new THREE.Mesh(sphereGeo,mat); b.tiltG.add(b.mesh); b.group.add(b.tiltG); solar.add(b.group);
+  b.mesh=new THREE.Mesh(b.key==="earth"?earthGeo19:sphereGeo,mat); b.tiltG.add(b.mesh); b.group.add(b.tiltG); solar.add(b.group);
   if(b.key==='saturn'){
     const ring=new THREE.Mesh(new THREE.RingGeometry(1.24,2.27,160,1),new THREE.MeshBasicMaterial({map:ringTexture(),transparent:true,side:THREE.DoubleSide,depthWrite:false,color:0xd8ccb0}));
     ring.rotation.x=-Math.PI/2; b.tiltG.add(ring); b.ring=ring;
@@ -21620,7 +21621,17 @@ function applyTex(b,slot,tex,credit,src){
   else if(slot==='night'&&std){ m.emissiveMap=tex; m.emissive.set(0xffd9a0); m.emissiveIntensity=1.3; nightShader(m); }
   else if(slot==='rough'&&std){ m.roughnessMap=tex; m.roughness=1; }
   else if(slot==='clouds'){
-    if(!b.clouds){ b.clouds=new THREE.Mesh(sphereGeo,new THREE.MeshStandardMaterial({transparent:true,depthWrite:false,roughness:1,metalness:0})); b.clouds.scale.setScalar(1.012); b.mesh.add(b.clouds); }
+    if(!b.clouds){ b.clouds=new THREE.Mesh(earthGeo19,new THREE.MeshStandardMaterial({transparent:true,depthWrite:false,roughness:1,metalness:0})); b.clouds.scale.setScalar(b.key==="earth"?1.0016:1.012); b.mesh.add(b.clouds); }
+    if(b.key==='earth'){
+      // Reuse fine-scale opacity from the bundled cloud field. Never change weather or custom imagery.
+      b.clouds.material.onBeforeCompile=src==='bundled'?function(sh){
+        sh.fragmentShader=sh.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+          float a19=diffuseColor.a;
+          float detail19=texture2D(map,fract(vUv*11.0)).a*.62+texture2D(map,fract(vUv*43.0)).a*.38;
+          diffuseColor.a=clamp(a19*(.69+detail19*.98),0.,1.);
+        `);
+      }:function(){};
+    }
     b.clouds.visible=true; b.clouds.material.map=tex; b.clouds.material.opacity=credit==='veil'?0.62:1; b.clouds.material.needsUpdate=true;
   }
   else if(slot==='ring'&&b.ring){ if(!b.ringRadial){ b.ring.geometry=radialRingGeo(); b.ringRadial=true; } b.ring.material.map=tex; b.ring.material.color.set(0xffffff); b.ring.material.needsUpdate=true; }
@@ -21628,10 +21639,27 @@ function applyTex(b,slot,tex,credit,src){
 }
 function loadBundled(b){ const r=MAP_FILES[b.key]; if(!r) return;
   for(const slot of ['map','normal','night','clouds','rough','ring']){ const f=r[slot]; if(!f) continue;
-    texLoader.load(mapURL(f),t=>{ if(realState[b.key]==='file') return;
+    texLoader.load(mapURL(f),t=>{ if(realState[b.key]==='file'||(slot==='map'&&b.mesh.material.map?.userData?.hd19)){t.dispose();return}
       applyTex(b,slot,t,r.credit,'bundled');
       if(slot==='map'&&r.veil) applyTex(b,'clouds',b.paintMap,'veil','bundled'); },undefined,()=>{}); } }
 for(const b of bodies) loadBundled(b);
+let pending19=false;
+function earthHD19(){
+ const b=bodyByKey.earth,m=b.mesh.material;
+ if(pending19||realState.earth==='file'||renderer.capabilities.maxTextureSize<4096)return;
+ pending19=true;
+ const load=w=>texLoader.load(mapURL('earth-'+w+'.webp'),tex=>{
+  if(realState.earth==='file'){tex.dispose();return}
+  tex.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+  tex.wrapS=THREE.RepeatWrapping;
+  tex.userData={hd19:true};
+  if(WXC.photo&&m.map===WXC.photo)WXC.mapOrig=tex;
+  else{m.map=tex;m.needsUpdate=true;WXC.mapOrig=null}
+  b.credit='NASA Earth Observatory · Blue Marble Next Generation, July 2004 · relief and bathymetry';
+  realState.earth='bundled';
+ },undefined,()=>{if(w===8192)load(4096);else pending19=false});
+ load(!coarse&&renderer.capabilities.maxTextureSize>=8192&&(navigator.deviceMemory||8)>=8?8192:4096);
+}
 /* Maps you load yourself: matched by file name, kept in this browser (IndexedDB) so they come back next time. */
 const TEX_RULES=[[/saturn.*ring|ring.*saturn/i,'saturn','ring'],[/night|lights/i,'earth','night'],[/cloud/i,'earth','clouds'],[/normal|bump/i,'earth','normal'],
   [/specular|spec_|rough/i,'earth','rough'],[/mercury/i,'mercury','map'],[/venus/i,'venus','map'],[/earth|blue.?marble|day.?map/i,'earth','map'],[/moon|luna/i,'moon','map'],
@@ -21686,7 +21714,7 @@ solar.add(sunGlow);
 
 /* Atmosphere glow: a thin shell around each planet with air, brightest at the edge and on the sunlit side.
    Written as a shader with the log depth chunks so it sorts correctly with the planets. */
-const ATM={venus:[0xffe3a8,1.07,2.2],earth:[0x7cc0ff,1.045,3.0],mars:[0xff9f78,1.03,3.6],jupiter:[0xffe0bc,1.03,3.2],saturn:[0xffeac0,1.03,3.2],uranus:[0xa8ecff,1.04,3.0],neptune:[0x7aa8ff,1.04,3.0]};
+const ATM={venus:[0xffe3a8,1.07,2.2],earth:[0x65aeff,1.010,5.0],mars:[0xff9f78,1.03,3.6],jupiter:[0xffe0bc,1.03,3.2],saturn:[0xffeac0,1.03,3.2],uranus:[0xa8ecff,1.04,3.0],neptune:[0x7aa8ff,1.04,3.0]};
 const atmMats=[];
 for(const b of bodies){ const A=ATM[b.key]; if(!A) continue;
   const m=new THREE.ShaderMaterial({
@@ -21706,7 +21734,7 @@ void main(){
   float lit=0.15+0.85*smoothstep(-0.35,0.55,dot(n,uSun));
   gl_FragColor=vec4(uCol*f*lit*1.7*uK,1.0); }`,
     transparent:true, blending:THREE.AdditiveBlending, depthWrite:false });
-  const shell=new THREE.Mesh(sphereGeo,m); shell.scale.setScalar(A[1]); b.mesh.add(shell); b.atm=shell; atmMats.push([b,m]); }
+  const shell=new THREE.Mesh(b.key==="earth"?earthGeo19:sphereGeo,m); shell.scale.setScalar(A[1]); b.mesh.add(shell); b.atm=shell; atmMats.push([b,m]); }
 
 /* Markers keep every object visible as a dot when it is too small to see */
 function markerCloud(n,size,colors){
@@ -23717,7 +23745,7 @@ function frame(now){
     const sun=bodyByKey.sun, dS=fcam.position.length();
     sunGlow.scale.setScalar(Math.max(sun.disp*7,dS*0.05)*(0.8+0.35*state.glowK));
     sunGlow.material.rotation+=dt*0.004; sunGlow.material.opacity=0.7+0.3*state.glowK;
-    for(const [b,m] of atmMats){ m.uniforms.uSun.value.copy(b.pos).negate().normalize().transformDirection(fcam.matrixWorldInverse); m.uniforms.uK.value=state.glowK; b.atm.visible=state.glowK>0.01; }
+    for(const [b,m] of atmMats){ m.uniforms.uSun.value.copy(b.pos).negate().normalize().transformDirection(fcam.matrixWorldInverse); m.uniforms.uK.value=state.glowK*(b.key==="earth"?.62:1); b.atm.visible=state.glowK>0.01; }
     sunV.copy(bodyByKey.earth.pos).negate().normalize().transformDirection(fcam.matrixWorldInverse);
     if(bodyByKey.earth.clouds) bodyByKey.earth.clouds.rotation.y+=dt*0.004;
     for(const k in orbits) orbits[k].visible=state.orbits;
@@ -28732,7 +28760,7 @@ function stormSpiral(g,x,y,R,south,w){ g.save(); g.translate(x,y); if(south) g.s
   g.restore(); }
 function wxCloudFrame(){
   const b=bodyByKey.earth; if(!b||!b.mesh) return;
-  if(!WXC.mesh){ WXC.mesh=new THREE.Mesh(sphereGeo,new THREE.MeshStandardMaterial({transparent:true,depthWrite:false,roughness:1,metalness:0})); WXC.mesh.scale.setScalar(1.012); WXC.mesh.visible=false; b.mesh.add(WXC.mesh); }
+  if(!WXC.mesh){ WXC.mesh=new THREE.Mesh(earthGeo19,new THREE.MeshStandardMaterial({transparent:true,depthWrite:false,roughness:1,metalness:0})); WXC.mesh.scale.setScalar(1.0016); WXC.mesh.visible=false; b.mesh.add(WXC.mesh); }
   const t=WXC.kind==='gibs'?WXC.tex:WXC.kind==='grid'?WXC.gtex:null;
   const showC=wxL('clouds')&&!!t&&!(wxL('photo')&&WXC.kind==='gibs');
   if(showC&&WXC.mesh.material.map!==t){ WXC.mesh.material.map=t; WXC.mesh.material.needsUpdate=true; }
@@ -28845,7 +28873,7 @@ function wxTempColor(c){ const s=[[-40,[60,20,120]],[-25,[40,70,200]],[-10,[60,1
   if(!(c>s[0][0])) return s[0][1]; for(let i=1;i<s.length;i++) if(c<=s[i][0]){ const [a,A]=s[i-1],[b,B]=s[i], t=(c-a)/(b-a); return A.map((v,k)=>v+(B[k]-v)*t); } return s[s.length-1][1]; }
 function wxTempFrame(){ const on=wxL('temp')&&WXG.d&&state.mode==='solar';
   if(on){ const key=WXG.gen+'|'+Math.floor(wxHour()*2)/2, now=performance.now(); if(key!==WXT.key&&!(now-(WXT.at||0)<250&&WXT.key.split('|')[0]===String(WXG.gen))){ WXT.key=key; WXT.at=now;
-      const N=360, Hh=180; if(!WXT.cv){ WXT.cv=wxCanvas(N,Hh); WXT.tex=wxTex(WXT.cv); WXT.tex.minFilter=THREE.LinearFilter; WXT.mesh=new THREE.Mesh(sphereGeo,new THREE.MeshBasicMaterial({map:WXT.tex,transparent:true,opacity:0.55,depthWrite:false})); WXT.mesh.scale.setScalar(1.004); WXT.mesh.renderOrder=1; bodyByKey.earth.mesh.add(WXT.mesh); }
+      const N=360, Hh=180; if(!WXT.cv){ WXT.cv=wxCanvas(N,Hh); WXT.tex=wxTex(WXT.cv); WXT.tex.minFilter=THREE.LinearFilter; WXT.mesh=new THREE.Mesh(earthGeo19,new THREE.MeshBasicMaterial({map:WXT.tex,transparent:true,opacity:0.55,depthWrite:false})); WXT.mesh.scale.setScalar(1.004); WXT.mesh.renderOrder=1; bodyByKey.earth.mesh.add(WXT.mesh); }
       const g=WXT.cv.getContext('2d'), d=wxNewPix(g,N,Hh), hr=wxHour();
       if(d){ const o=d.data; for(let y=0;y<Hh;y++) for(let x=0;x<N;x++){ const c=wxAt(0,89.5-y,-179.5+x,hr), [r,gg,b]=wxTempColor(c), i=(y*N+x)*4; o[i]=r; o[i+1]=gg; o[i+2]=b; o[i+3]=isFinite(c)?255:0; } g.putImageData(d,0,0); }
       WXT.tex.needsUpdate=true; } }
@@ -29889,7 +29917,41 @@ function pad(P){
  sky.material.transparent=true;sky.material.uniforms.alpha16={value:1};
  sky.material.fragmentShader='uniform float alpha16;'+sky.material.fragmentShader.replace('vec4(col,1.)','vec4(col,alpha16)');
  world.fog=new T.FogExp2(daylight?0xb1cee0:0x1a253c,.00011);
- box(site,0,-1,0,18000,2,18000,ground);box(site,0,.08,0,174,.25,136,mat(0x858787));
+ earthHD19();
+ // Local tangent plane, north toward -Z. Keep physical distances independent of rocket scale.
+ const [lat19,lon19]=P.site,cos19=Math.max(.2,Math.cos(lat19*rad));
+ const tile19=180/512,span19=tile19*111320*3;
+ const cv19=document.createElement('canvas');cv19.width=cv19.height=coarse?1024:2048;
+ const ctx19=cv19.getContext('2d'),N19=cv19.width;
+ ctx19.fillStyle='#475d43';ctx19.fillRect(0,0,N19,N19);
+ const terrain=new T.CanvasTexture(cv19);
+ terrain.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+ P.terrain19=terrain;ground.map=terrain;ground.color.setHex(0xffffff);
+ const plane=new T.Mesh(new T.PlaneGeometry(span19*cos19,span19,128,128),ground);
+ plane.rotation.x=-Math.PI/2;plane.position.y=-.02;world.add(plane);
+ const layers19=[];
+ function fetchLand(z){
+ const step=180/2**z,u=(180+lon19)/step,v=(90-lat19)/step;
+ const size=N19*step/(3*tile19);
+ for(const [i,j] of [[0,0],[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]){
+ const x=Math.floor(u)+i,y=Math.floor(v)+j,cols=2**(z+1);
+ if(y<0||y>=cols/2)continue;
+ const im=new Image();im.crossOrigin='anonymous';
+ im.onload=()=>{
+ if(P.terrain19!==terrain)return;
+ layers19.push({im,z,x:(x-u)*size+N19/2,y:(y-v)*size+N19/2,size});
+ if(P.draw19)return;
+ P.draw19=requestAnimationFrame(()=>{
+ P.draw19=0;if(P.terrain19!==terrain)return;
+ for(const q of layers19.sort((a,b)=>a.z-b.z))ctx19.drawImage(q.im,q.x,q.y,q.size+.6,q.size+.6);
+ terrain.needsUpdate=true;
+ });
+ };
+ im.src='https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2017/default/WGS84/'+z+'/'+y+'/'+((x+cols)%cols)+'.jpg';
+ }
+ }
+ fetchLand(11);fetchLand(9);
+ box(site,0,.08,0,174,.25,136,mat(0x858787));
  box(site,0,.18,200,14,.3,325,steel);
  for(const sign of [-1,1])box(site,sign*8,3,0,8,6,21,steel);
  box(site,0,6.1,0,24,.9,22,silver);
@@ -30134,7 +30196,7 @@ function ground(P,t,s){
  o.position.set((i%2?1:-1)*(6+age*5)+Math.sin(q)*age*2,age*(.7+Math.sin(q)*.45)+2,Math.cos(q)*age*3-5);
  o.scale.set(sz*1.45,sz,1);o.material.opacity=Math.min(1,age)*.52*(1-age/23);
  });
- world.fog.density=.00011/(1+h/250);
+ world.fog.density=.000095/(1+h/1100);
  P.sky16.position.copy(cam.position);P.sky16.material.uniforms.alpha16.value=(P.sun>0?1:.38)*Math.exp(-Math.max(h,cam.position.y)/22000);
  renderer.clear();
  if(P.sky16.material.uniforms.alpha16.value<.999){
@@ -30156,7 +30218,7 @@ function end(){
  const maps16=new Set();
  P.world.traverse(o=>{if(o.material?.map?.userData?.tank16)maps16.add(o.material.map);if(o.geometry&&o.geometry!==plumeGeo&&!o.isSprite)o.geometry.dispose();if(o.material&&!Array.isArray(o.material))o.material.dispose()});
  for(const map of maps16)map.dispose();
- P.close18?.();P.resize16?.disconnect();P.puff.dispose();panel.hidden=true;panel.innerHTML='';document.body.classList.remove('replay14');
+ P.terrain19?.dispose();P.terrain19=null;cancelAnimationFrame(P.draw19);P.close18?.();P.resize16?.disconnect();P.puff.dispose();panel.hidden=true;panel.innerHTML='';document.body.classList.remove('replay14');
  selected=null;hideTip();fly.follow=null;fly.anim=null;Object.assign(clk,P.saved.clock);
  Object.assign(state,{launches:P.saved.launches,models:P.saved.models});
  if($('#tLaunch'))$('#tLaunch').checked=state.launches;
@@ -30246,7 +30308,7 @@ function start(L){
  const ref=record?.fresh?'https://thespacedevs.com/llapi':record?'https://planet4589.org/space/gcat/':L.fl?.url14|| (L.page?'https://en.wikipedia.org/wiki/'+encodeURIComponent(L.page.replaceAll(' ','_')):L.ll2?'https://thespacedevs.com/llapi':'https://en.wikipedia.org/wiki/Timeline_of_Solar_System_exploration');
  const approximate=P.estimated=!L.ll2&&!LAUNCHES.find(a=>a[0]===L.id)?.[9]||L.ll2&&!L.sk.startsWith('ll2:');
  panel.innerHTML=`<div class="plate tele"><div class="bar16"><div id="utc16" title="Drag to move · simulation time in UTC"></div>${tracks18(L).length?'<button id="open18" aria-expanded="false" title="Open recording from external publisher or YouTube">▶ Media</button>':''}<button id="home16" title="Reset panel" aria-label="Reset panel">↺</button><button id="fold16" aria-label="Toggle mission details" aria-expanded="true">−</button></div><div id="body16"><small id="phase14"></small><h2>${esc(decode(L.name))}</h2><div>${esc(decode(L.rocket||'Vehicle unlisted'))} · ${L.date}</div><div class="readout" id="clock14"></div><div id="prop14"></div>
- ${links15(L)}<details><summary>Camera controls, site &amp; sources</summary><p>Drag to orbit the craft. Right-drag or Shift-drag to look around. Scroll or pinch to zoom. Double-click to reset the view. Drag the UTC clock to move this panel.</p>
+ ${links15(L)}<details><summary>Camera controls, site &amp; sources</summary><p>Earth · <a target="_blank" rel="noopener" href="https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/">NASA Earth Observatory, Blue Marble Next Generation</a> · July 2004, resampled. Launch terrain · <a target="_blank" rel="noopener" href="https://cloudless.eox.at/">EOxCloudless by EOX IT Services GmbH</a> (contains modified Copernicus Sentinel data 2017), tiled and projected under <a target="_blank" rel="noopener" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Reference scenery with simulated cloud detail. It does not depict conditions on the day of flight.</p><p>Drag to orbit the craft. Right-drag or Shift-drag to look around. Scroll or pinch to zoom. Double-click to reset the view. Drag the UTC clock to move this panel.</p>
  ${emblem16?'<label><input id="flag16" type="checkbox" style="width:auto" checked> Payload plaque · '+ROCKETS.FLAGNAME[emblem16]+'</label>':''}
  <p>Flags identify the launcher or the first listed mission partner. Added markings are illustrative. The UTC clock shows simulated time. Event precision varies by source.</p>
  ${({juno:'https://www.jpl.nasa.gov/news/press_kits/juno/science/',cassinihuygens:'https://science.nasa.gov/mission/cassini/spacecraft/cassini-orbiter/',perseveranceingenu:'https://www.jpl.nasa.gov/news/press_kits/mars_2020/launch/mission/spacecraft/getting_to_mars/'})[L.id]?'<a target="_blank" rel="noopener" href="'+({juno:'https://www.jpl.nasa.gov/news/press_kits/juno/science/',cassinihuygens:'https://science.nasa.gov/mission/cassini/spacecraft/cassini-orbiter/',perseveranceingenu:'https://www.jpl.nasa.gov/news/press_kits/mars_2020/launch/mission/spacecraft/getting_to_mars/'})[L.id]+'">NASA spacecraft reference ↗</a>':''}

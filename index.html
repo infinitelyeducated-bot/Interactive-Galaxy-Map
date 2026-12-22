@@ -1,43 +1,11 @@
 <!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Universe Explorer</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:#030811;color:#e5fafc;font:600 14px system-ui}
-nav{display:flex;justify-content:center;gap:3px;padding:calc(4px + env(safe-area-inset-top)) 6px 4px;background:#071221;border-bottom:1px solid #21334a}
-a{display:flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:0 18px;border-radius:8px;color:#afc3da;text-decoration:none;font-size:clamp(11px,3.3vw,14px)}
-a:hover{background:#152b40}
-a[aria-current]{background:#103442;color:#9ef6e6;box-shadow:inset 0 -2px #6ae6cc}
-a:focus-visible{outline:2px solid #ffd48c}
-svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.6}
-iframe{border:0;width:100%;flex:1;min-height:0}
-@media(max-width:500px){a{padding:0 3px;flex:1;gap:4px;min-height:40px}}
-@media(max-width:320px){svg{display:none}}
-</style>
-</head>
-<body>
-<nav aria-label="Choose a map">
-<a href="?map=explorer"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="12" ry="3" transform="rotate(-30 12 12)"/></svg>Universe Explorer</a>
-<a href="?map=v2"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17 9 5l6 10 6-7"/><circle cx="3" cy="17" r="2"/><circle cx="9" cy="5" r="2"/><circle cx="15" cy="15" r="2"/><circle cx="21" cy="8" r="2"/></svg>Universe Map V2</a>
-</nav>
-<iframe title="Universe Explorer" allow="fullscreen; geolocation; accelerometer; gyroscope; magnetometer; xr-spatial-tracking" allowfullscreen></iframe>
+<style>body{background:#070d1e;color:white;font:18px system-ui;padding:10vw}a{color:#91e5ff;margin-right:2em}</style>
+<a href="./explorer">Universe Explorer</a><a href="./map-v2">Universe Map V2</a>
 <script>
-const frame=document.querySelector('iframe'),links=[...document.links],key='universe.map.active';
-function show(){
- let choice=new URLSearchParams(location.search).get('map');
- if(!choice&&!location.hash)try{choice=localStorage.getItem(key)}catch{}
- const second=choice==='v2',active=links[Number(second)];
- links.forEach(a=>a.removeAttribute('aria-current'));
- active.setAttribute('aria-current','page');
- document.title=frame.title=active.textContent;
- try{localStorage.setItem(key,second?'v2':'explorer')}catch{}
- frame.contentWindow.location.replace((second?'map-v2.html':'explorer.html')+location.hash);
-}
-show();
-addEventListener('hashchange',show);
-</script>
-</body>
-</html>
+const url=new URL(location.href),v2=url.searchParams.get('map')==='v2';
+url.searchParams.delete('map');
+url.pathname=url.pathname.replace(/[^/]*$/,'')+(v2?'map-v2':'explorer')+(url.protocol==='file:'?'.html':'');
+location.replace(url.href);
+</script></html>

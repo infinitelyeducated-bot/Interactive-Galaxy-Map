@@ -325,7 +325,7 @@ html.wl-sky:not(.wl-off) :is(#labels,#wx9L,#sgd9) :not(svg,svg *),html.wl-sky:no
 
 <button id="menuBtn" class="glass" aria-label="Open settings" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 <div id="panel" class="glass">
-  <div class="ph"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span class="cap">Settings</span></div>
+  <div class="ph"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span class="cap">Settings</span><button id="hide20">Hide UI</button></div>
   <details class="sec" open>
     <summary><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Navigate<svg class="i chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary>
     <div class="body">
@@ -21174,6 +21174,77 @@ const EQ2GAL = [[-0.0548755604,-0.8734370902,-0.4838350155],[0.4941094279,-0.444
    scene/camera: the celestial sphere seen from Earth (sky view, and the backdrop of the solar system view).
    solar/fcam:   the solar system in AU, ecliptic plane horizontal, for free flight. */
 const cv = $('#c');
+const nav20=(()=>{
+ const native=/UniverseHeadView\/3\b/.test(navigator.userAgent);
+ const restore=document.createElement('button'), arrow=document.createElement('canvas');
+ restore.id='restore20';restore.textContent='Show UI';restore.hidden=true;
+ arrow.id='bearing20';arrow.width=arrow.height=96;arrow.hidden=true;
+ arrow.setAttribute('aria-hidden','true');document.body.append(restore,arrow);
+ const style=document.createElement('style');
+ style.textContent='body.clear20>:not(#c):not(#restore20):not(#bearing20){visibility:hidden!important;pointer-events:none!important}body.clear20>:not(#c) *{visibility:hidden!important;pointer-events:none!important}#restore20,#bearing20{position:fixed;z-index:2147483646}#restore20{right:12px;top:max(12px,env(safe-area-inset-top));background:#092239d9;color:white;min-height:42px}#restore20[hidden],#bearing20[hidden]{display:none!important}#bearing20{width:48px;height:48px;pointer-events:none;left:0;top:0}#panel #hide20{margin-left:auto;min-height:38px}#findWrap{display:flex;align-items:center;gap:4px}#findIn{min-width:0;flex:1}.mic20{flex:0 0 42px!important;width:42px!important;padding:0!important;height:42px;display:inline-grid!important;place-items:center}.mic20[aria-pressed=true]{background:#993853!important;color:white}';
+ document.head.append(style);
+ window.hide20=on=>{
+    document.activeElement?.blur();document.body.classList.toggle('clear20',on);restore.hidden=!on;
+    if(on){document.querySelector('#panel').classList.remove('open');document.querySelector('#menuBtn').setAttribute('aria-expanded','false')}
+ };
+ function toggle(on){window.hide20(on);if(native)location.href='universe-control://'+(on?'hide':'show')}
+ document.querySelector('#hide20').onclick=()=>toggle(true);restore.onclick=()=>toggle(false);
+ let mic,input,rec;
+ window.voice20=text=>{
+   if(!mic)return;
+   mic.setAttribute('aria-pressed','false');const box=input;mic=input=rec=null;
+   if(!box.isConnected)return;
+   if(!text){toast('No voice result. Check microphone access or type your search.');return}
+   box.value=text.trim().replace(/[.?!]$/,'');box.dispatchEvent(new Event('input',{bubbles:true}));
+ };
+ function attach(box){
+   if(!box||box.dataset.voice20)return;box.dataset.voice20='1';
+   const b=document.createElement('button');b.type='button';b.className='mic20';b.title='Voice search';b.setAttribute('aria-label','Voice search');b.setAttribute('aria-pressed','false');
+   b.innerHTML='<svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6"/></svg>';box.after(b);
+   b.onclick=()=>{
+     if(mic)return;
+     mic=b;input=box;b.setAttribute('aria-pressed','true');
+     if(native){location.href='universe-control://voice';return}
+     try{
+       const R=window.SpeechRecognition||window.webkitSpeechRecognition;
+       if(!R){window.voice20('');toast('Use keyboard dictation or the Android beta 3 app for voice search.');return}
+       const r=rec=new R();r.lang=navigator.language||'en-US';
+       r.onresult=e=>{if(rec===r)window.voice20(e.results[0][0].transcript)};
+       r.onerror=r.onend=()=>{if(rec===r)window.voice20('')};r.start();
+     }catch{window.voice20('')}
+   };
+ }
+ let bearing=null,lastTarget,arrived=false,atlas=null;
+ const g=arrow.getContext('2d');g.scale(2,2);g.translate(24,24);
+ g.lineJoin='round';g.strokeStyle='#02101e';g.lineWidth=4;g.fillStyle='#6dfff2';g.shadowColor='#26bdff';g.shadowBlur=9;
+ g.beginPath();g.moveTo(16,0);g.lineTo(-12,-11);g.lineTo(-6,0);g.lineTo(-12,11);g.closePath();g.stroke();g.fill();
+ function update(o,camOf,at){
+   const t=o||atlas;
+   if(lastTarget!==t){lastTarget=t;arrived=false}
+   bearing=null;
+   if(t&&!arrived){
+     const v=at(t)||(state.mode==='sky'&&t.u);
+     if(v?.isVector3){
+       const c=camOf(t),q=v.clone().applyMatrix4(c.matrixWorldInverse),p=c.projectionMatrix.elements;
+       let x=q.x*p[0],y=-q.y*p[5];
+       if(q.z<0&&Math.abs(x)<-q.z*.975&&Math.abs(y)<-q.z*.975)arrived=true;
+       else if(Number.isFinite(x+y)){
+         if(Math.abs(x)+Math.abs(y)<1e-8)x=1;
+         const k=Math.min((W*.5-30)/Math.abs(x),(H*.5-30)/Math.abs(y));
+         bearing=[W*.5+x*k,H*.5+y*k,Math.atan2(y,x)];
+         arrow.style.transform='translate('+(bearing[0]-24)+'px,'+(bearing[1]-24)+'px) rotate('+bearing[2]+'rad)';
+       }
+     }
+   }
+   if(arrow.hidden!==!bearing)arrow.hidden=!bearing;
+ }
+ function draw(ctx){
+   if(!bearing)return;
+   ctx.save();try{ctx.scale(ctx.canvas.width/W,ctx.canvas.height/H);ctx.translate(bearing[0],bearing[1]);ctx.rotate(bearing[2]);ctx.drawImage(arrow,-24,-24,48,48)}finally{ctx.restore()}
+ }
+ return {attach,update,draw,atlas:v=>atlas=v?{v}:null,reset:()=>{lastTarget=null;atlas=null}};
+})();
+
 /* Phone owns every input and the simulation. Publish only the renderer's color buffer.
    Called immediately after drawing, before WebGL can discard its backbuffer. */
 window.MapProjection19=(()=>{
@@ -21208,7 +21279,7 @@ window.MapProjection19=(()=>{
      if(surface.width!==source.width||surface.height!==source.height){
        surface.width=source.width;surface.height=source.height;
      }
-     context.drawImage(source,0,0);
+     context.drawImage(source,0,0);if(source===cv)nav20.draw(context);
      frames++;
    }catch{close()}
  }
@@ -23834,6 +23905,7 @@ function frame(now){
   // things on the sky sphere are drawn with the backdrop camera in the Solar System too; things in space carry skyV in the sky view
   const camOf=o=>state.mode==='sky'||(!o.pos&&o.v)?camera:fcam;
   const at=o=>state.mode==='sky'?(o.v||o.skyV):(o.pos||o.v);
+  nav20.update(selected,camOf,at);
   const ringObj=hover&&hover.kind!=='con'?hover:(selected&&selected.kind!=='con'?selected:null);
   const rp=ringObj&&at(ringObj)&&projWith(camOf(ringObj),at(ringObj));
   if(rp){
@@ -24020,11 +24092,11 @@ showObs();
 const locBox=document.createElement('div'); locBox.id='locBox'; locBox.className='glass frame'; locBox.setAttribute('role','dialog'); locBox.setAttribute('aria-label','Choose your place');
 locBox.innerHTML=`<button class="x iconbtn ghost" id="locX" aria-label="Close">&times;</button><div class="cap">Your sky</div><h2>Where are you watching from?</h2>
 <p class="s">Type a town or city. The sky, the horizon, rise and set times and ISS passes all follow the place you pick.</p>
-<input id="locQ" type="search" placeholder="Town or city, e.g. Cushing, Oklahoma" autocomplete="off" aria-label="Search for a place">
+<div style="display:flex;gap:5px"><input style="min-width:0" id="locQ" type="search" placeholder="Town or city, e.g. Cushing, Oklahoma" autocomplete="off" aria-label="Search for a place"></div>
 <div id="locList" role="listbox" aria-label="Places"></div>
 <div class="ll"><button id="locGeo">Use my location</button><span style="color:#9fb3cc;font-size:12px">or</span><input id="locLat" inputmode="decimal" placeholder="Latitude" aria-label="Latitude, north positive"><input id="locLon" inputmode="decimal" placeholder="Longitude" aria-label="Longitude, east positive"><button id="locSet">Set</button></div>
 <div class="cr">Place names: GeoNames (CC BY 4.0), towns of 1,000 people or more. Positions: Astronomy Engine (MIT).</div>`;
-document.body.appendChild(locBox);
+document.body.appendChild(locBox);nav20.attach($('#locQ'));
 const locQ=$('#locQ'), locList=$('#locList');
 let CITY=null, cityLoading=null;
 const norm=t=>t.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[’']/g,'').replace(/\s+/g,' ').trim();
@@ -25662,10 +25734,12 @@ function findRender(){
   const q=fNorm(findInp().value).trim(), words=q.split(/\s+/).filter(Boolean);
   let html='', n=0; findX.shown=[]; findX.act=-1;
   const pri=findX.pri, order=pri?findX.items.filter(g=>pri(g.label)).concat(findX.items.filter(g=>!pri(g.label))):findX.items;
-  for(const g of order){
+  const exact20=new Map();if(q&&!pri){for(const g of order){if(!g.typeOnly){const hit=g.rows.filter(r=>r.n.includes(q)&&fNorm(r.t).trim()===q);if(hit.length)exact20.set(g,hit)}}}
+  for(const g of (exact20.size?[...exact20.keys(),...order.filter(g=>!exact20.has(g))]:order)){
     if(g.typeOnly&&q.length<2){ html+=`<div class="fg">${g.label}<b>${g.rows.length.toLocaleString('en-US')}</b></div><div class="fn">Type a name to search these</div>`; continue; }
     let rows=words.length?g.rows.filter(r=>words.every(w=>r.n.includes(w))):g.rows;
     if(!rows.length) continue;
+    if(exact20.has(g)){const first=exact20.get(g);rows=first.concat(rows.filter(r=>!first.includes(r)))}
     const cap=g.typeOnly?60:rows.length, more=rows.length-cap; rows=rows.slice(0,cap);
     html+=`<div class="fg">${g.label}<b>${(rows.length+Math.max(0,more)).toLocaleString('en-US')}</b></div>`;
     for(const r of rows){ html+=`<div class="fr" role="option" data-i="${n}">${esc(r.t)}${r.s?`<span>${esc(r.s)}</span>`:''}</div>`; findX.shown.push(r); n++; }
@@ -25678,7 +25752,8 @@ function findOpen(inp,pri){ if(inp&&inp.nodeType===1){ findX.inp=inp; findX.pri=
   findX.open=true; findList.classList.add('on'); findInp().setAttribute('aria-expanded','true'); findRender(); }
 function findClose(){ findX.open=false; findList.classList.remove('on'); const i=findInp(); if(i) i.setAttribute('aria-expanded','false'); }
 function findPick(i){ const r=findX.shown[i]; if(!r) return; findClose(); const inp=findInp(); if(inp.id==='findIn') inp.value=''; inp.blur();
-  if(r.go) r.go(); else if(r.o) focus(r.o);
+  nav20.reset();if(r.go) r.go(); else if(r.o) focus(r.o);
+  if(state.mode==="sky"&&(DIR9.glassesOn()||phone.on||XR9.presenting()))slew=null;
   if(innerWidth<=700||coarse){ panel.classList.remove('open'); menuBtn.setAttribute('aria-expanded',false); } }
 function findAct(d){ const rows=findList.querySelectorAll('.fr'); if(!rows.length) return;
   if(findX.act>=0&&rows[findX.act]) rows[findX.act].classList.remove('act');
@@ -25687,7 +25762,7 @@ function findAct(d){ const rows=findList.querySelectorAll('.fr'); if(!rows.lengt
   if(cap&&cap.classList.contains('lab')) cap.textContent='Find anything on the map';
   sel.insertAdjacentHTML('beforebegin','<div id="findWrap"><input type="search" id="findIn" autocomplete="off" spellcheck="false" placeholder="Pick from the list or type a name" role="combobox" aria-autocomplete="list" aria-controls="findList" aria-expanded="false" aria-label="Find anything on the map"></div>');
   sel.style.display='none';   // kept for the old links and tests; the list above holds the same targets and more
-  const inp=$('#findIn');
+  const inp=$('#findIn');nav20.attach(inp);
   inp.addEventListener('focus',()=>findOpen(inp)); inp.addEventListener('click',()=>{ if(!findX.open) findOpen(inp); });
   inp.addEventListener('input',()=>{ if(!findX.open) findOpen(inp); else findRender(); });
   inp.addEventListener('keydown',e=>{
@@ -27968,7 +28043,7 @@ body.map9 #map9Cr{display:block} #map9Cr.warn{font:600 13px var(--ui,system-ui);
       mapOn(); map9Status('Centred on your device location'+(isFinite(acc)?', good to about '+(acc>=1000?(acc/1000).toFixed(1)+' km':Math.round(acc)+' m'):'')+'.');
     }, err=>{ map9Status(map9Blocked()?MAP9_PREV:(err&&err.code===1?'Location was not allowed.':'The device location could not be found.')+' Type an address or coordinates instead.'); },
     {enableHighAccuracy:true,timeout:20000,maximumAge:0}); });
-  document.getElementById('map9Addr').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); go(); } });
+  nav20.attach(document.getElementById('map9Addr'));document.getElementById('map9Addr').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); go(); } });
   map9Credit(); } }
 SKY2.map9={MAP9,MAP9L,map9Build,map9Box,merc,map9Geocode,map9ParseLL};
 
@@ -30957,7 +31032,7 @@ route.hidden=true;launch.textContent='✧  Atlas';
 dlg.setAttribute('aria-label','Universe Atlas');
 const btn=(id,label,c='')=>`<button data-a="${H(id)}" class="${c}">${label}</button>`;
 dlg.innerHTML=`<header><div><small>Universe Explorer &nbsp; / &nbsp; 13</small><strong style="font-size:21px">✧ &nbsp;Star atlas</strong></div>${btn('close','Close ×')}</header><nav></nav><main></main>`;
-const $a=s=>dlg.querySelector(s),main=$a('main'),tabs=['Explore','Journeys','Signals','Star field','Glasses','Credits','Gates','Launches'];
+const $a=s=>dlg.querySelector(s),main=$a('main'),tabs=['Explore','Journeys','Signals','Star field','Glasses','Guide & Credits','Gates','Launches'];
 let tab=0,q='',medium='',filter='',limit=36,detail=null,lastScroll=0,starTimer,voice=false,trip=null;
 let saved=[];try{saved=JSON.parse(localStorage.getItem('atlas12pins')||'[]')}catch{}
 const norm=s=>s.replaceAll('_',' ');
@@ -30970,7 +31045,7 @@ function open(t=tab){
 }
 launch.onclick=()=>open();
 const launchList14=document.createElement('button');launchList14.id='launchList14';launchList14.className='act';launchList14.textContent='Watch a launch';launchList14.onclick=()=>open(tabs.indexOf('Launches'));
-const pb=document.createElement('button');pb.className='act';pb.textContent='✧  Star atlas • Glasses check';pb.onclick=()=>open(0);$('#panel').querySelector('.ph').after(pb,launchList14);
+$('#panel').querySelector('.ph').after(launchList14);
 dlg.onclose=()=>{clearInterval(starTimer);practice=false};
 dlg.addEventListener('keydown',e=>e.stopPropagation());
 const origTip=tipHTML;
@@ -30980,7 +31055,7 @@ const tile=r=>btn('r'+r.i,`<small class="${r.bad?'warn':''}">${H(norm(r.medium))
 function explore(){
  if(detail)return show(detail);
  main.innerHTML=`<div class="line"><input type="search" placeholder="Work, star, creator, episode…" aria-label="Search atlas" value="${H(q)}"><select aria-label="Medium" id="med"><option value="">All media</option>${[...new Set(rows.map(r=>r.medium))].sort().map(m=>`<option value="${m}">${norm(m)}</option>`).join('')}</select><select aria-label="Evidence" id="ev"><option value="">All evidence</option><option value="strict">Canon · unflagged</option><option value="bad">Needs review</option><option value="saved">Saved</option><option value="new">Atlas additions</option></select>${btn('reset','Clear')}</div><p id="count12"></p><div id="list12" class="cards"></div><div id="more12"></div>`;
- const input=$a('input'),med=$a('#med'),ev=$a('#ev');med.value=medium;ev.value=filter;
+ const input=$a('input'),med=$a('#med'),ev=$a('#ev');nav20.attach(input);med.value=medium;ev.value=filter;
  function list(){
  const found=[...userRows,...rows.filter(r=>!userRows.includes(r))].filter(r=>(!medium||r.medium===medium)&&(!filter||({strict:r.canon==='canon'&&!r.bad,bad:r.bad,saved:saved.includes(r.i),new:userRows.includes(r)})[filter])&&q.toLowerCase().trim().split(/\s+/).every(w=>r.search.includes(w)));
  $a('#count12').textContent=found.length+' of '+rows.length+' references · Includes the original three series guides';
@@ -31025,13 +31100,13 @@ function journeys(){
  main.innerHTML=`<small>Guided observing</small><h2>Choose a flight</h2><p>Move at your own pace with Next and Previous. On glasses, follow the direction cue to the target. Story notes can contain spoilers.</p><label class="line"><input type="checkbox" id="voice12" ${voice?'checked':''}> Narrate each stop with the browser voice</label><div class="cards">${paths.map(([w,s,p],i)=>btn('j'+i,`<small>0${i+1} &nbsp; / &nbsp; ${p.length} stops</small><b>${w}</b>${s}`,'tile')).join('')}</div><h3>Track a spacecraft</h3><div class="line">${crafts.map((o,i)=>/voyager|pioneer|new horizons/i.test(o.name)?btn('ship'+i,H(o.name)):'').join('')}</div>`;
  $a('#voice12').onchange=e=>voice=e.target.checked;
 }
-function finish(){trip=null;mark.visible=false;route.hidden=true;launch.hidden=false;stopSpeech()}
+function finish(){nav20.atlas(null);trip=null;mark.visible=false;route.hidden=true;launch.hidden=false;stopSpeech()}
 function visit(p,i=0){
  const r=p[i];if(!r||r.bad)return;
  dlg.close();finish();setGallery(false);G.stopWatch?.();selected=null;hideTip();
  const o=solarObj(r);
  if(o){if(bodyByKey[fslug(r.k)]||o.kind==='smoon')ficGoSolar({tie:{o:r.k,t:'solar_system_body'}});else{setMode('solar');flyTo(o)}}
- else if(r.xyz){setMode('sky');const u=radec(+r.ra_h,+r.dec_deg,1);mark.position.copy(u).multiplyScalar(R_STAR*.94);mark.visible=true;if(!DIR9.glassesOn())slewTo(u,32);else slew=null}
+ else if(r.xyz){setMode('sky');const u=radec(+r.ra_h,+r.dec_deg,1);mark.position.copy(u).multiplyScalar(R_STAR*.94);mark.visible=true;nav20.atlas(mark.position);if(!DIR9.glassesOn())slewTo(u,32);else slew=null}
  else if(r.old?.anchor)ficFocus(r.old.anchor);
  trip={p,i};launch.hidden=true;route.hidden=false;
  const note=r.summary||r.place;
@@ -31254,10 +31329,58 @@ sgaFocus=function(o){if(o?.a)pinGate(o.a);return oldGateFocus(o)};
 FOCUS2.sga=sgaFocus;
 
 
+let refs20;
+function guide20(){
+ const hero=document.createElement('section');hero.id='guide20';
+ hero.innerHTML='<style>#guide20 .orbit{position:relative;isolation:isolate;overflow:hidden;padding:26px 20px;border:1px solid #40738a;border-radius:20px;background:radial-gradient(ellipse at 95% 5%,#574397,transparent 62%),linear-gradient(125deg,#071730,#114566)}#guide20 .orbit svg{position:absolute;right:-40px;top:-10px;width:260px;height:190px;z-index:-1}#guide20 h2{font:600 clamp(23px,4vw,38px)/1.1 system-ui;max-width:62%;text-shadow:0 2px 9px #071327;margin:10px 0}#guide20 details{padding:13px 4px;border-bottom:1px solid #27435a}#guide20 summary{cursor:pointer;color:#94e7ef;font-weight:600}#guide20 dt{color:#ffdaa2;margin-top:12px}#guide20 dd{margin:3px 0;line-height:1.6}#guide20 a{color:#94e7ef;overflow-wrap:anywhere;display:block;padding:7px}#guide20 input{width:100%;box-sizing:border-box}#guide20 .by{font-size:12px;letter-spacing:.17em;color:#adffff}</style>'+
+ '<div class="orbit"><div class="by">FIELD GUIDE &nbsp; / &nbsp; 01</div><h2>Find your way among the stars</h2><svg viewBox="0 0 260 190" aria-hidden="true"><defs><radialGradient id="ice20" cx=".26" cy=".22" r=".76"><stop stop-color="#fff2c7"/><stop offset=".37" stop-color="#65dcdc"/><stop offset=".75" stop-color="#3472aa"/><stop offset="1" stop-color="#101934"/></radialGradient></defs>'+
+ Array.from({length:60},(_,i)=>'<circle fill="white" opacity=".7" r="'+(.4+i%4*.3)+'" cx="'+(i*73%259)+'" cy="'+(i*i*17%189)+'"/>').join('')+
+ '<g transform="rotate(-28 130 95)" fill="none" stroke="#ffd9a1"><ellipse cx="130" cy="95" rx="114" ry="22"/><circle cx="130" cy="95" r="57" fill="url(#ice20)" stroke="#aefaff"/><path d="M16 95a114 22 0 0 0 228 0" stroke-width="5"/><path d="M25 95a105 16 0 0 0 210 0"/><circle cx="201" cy="33" r="6" fill="#ffcb91"/></g></svg></div>';
+ const topics=[
+ ['01   First night • find a star','Open Settings with the three lines on a small screen. Under Navigate, type Sirius or tap the microphone and say its name. Choose a result. Drag the sky or turn your head with Lock view on. Follow the turquoise arrow until the target enters the frame. Hide UI clears the map. Show UI restores the controls.'],
+ ['02   Sky, Solar System and Earth','Sky looks out from your observing location. Change the place and date to see a different horizon. Turn on constellation lines, names and deep-sky objects in Settings. Solar System lets you travel between bodies. Drag to turn and pinch or scroll to zoom. Use Reset view if you lose your bearings.'],
+ ['03   Select, track and align','Click a target to select it. With head steering off, right-click a sky object to track it. In Solar System, select one body and right-click another to align the view. Free look returns camera control. Use the clock to play, pause or change the rate.'],
+ ['04   Fly a mission','Choose Watch a launch and search by mission, rocket, site or year. Open a flight and use the timeline or event controls to skip between stages. Drag to orbit the vehicle and scroll or pinch to change distance. Read the flight notes for estimated segments. Recording links and synchronization depend on the mission.'],
+ ['05   Atlas and fiction','Explore searches by title, creator and place. Check each entry for its real counterpart and evidence. A fictional name can share a sightline with a catalogued star. Review tags flag uncertain associations. Try Journeys for a guided route or Gates for a dialing sequence.'],
+ ['06   Weather and satellites','Choose your observing place, enable the desired weather or satellite layers and check their timestamps. Search storms by name or year. Online layers need a connection. Satellite positions are predictions from orbital elements.'],
+ ['07   Phone and theater glasses','In Universe Head View tap Glasses and choose the external display. Keep your phone in landscape for a wide frame. Face forward, tap Lock view and allow USB access. Double-tap the map to freeze or resume steering. Recenter sets forward again. If the arrow points down, the object may be below your horizon. Voice search sends a single request to your device or browser speech service, which may process audio online. Typing always works.']
+ ];
+ for(const [name,text] of topics)hero.insertAdjacentHTML('beforeend','<details'+(name===topics[0][0]?' open':'')+'><summary>'+H(name)+'</summary><p>'+H(text)+'</p></details>');
+ for(const section of document.querySelectorAll('#help9 section')){
+   const det=document.createElement('details'),sum=document.createElement('summary');sum.textContent=section.querySelector('h3').textContent;det.append(sum,section.querySelector('dl').cloneNode(true));hero.append(det);
+ }
+ const notes="Planet maps used by the Universe explorer\r\n\r\nearth_day, earth_normal, earth_night, earth_clouds, earth_rough (made from the specular map), moon:\r\n  from the three.js examples (github.com/mrdoob/three.js, examples/textures/planets), MIT license, made from NASA imagery.\r\n\r\nsun, mercury, venus (radar surface map), mars, jupiter, saturn, uranus, neptune, saturn_ring (radial strip made from the ring picture):\r\n  Solar System Scope Texture Library, Copyright (c) 2010-2017 Solar System Scope, www.solarsystemscope.com/textures,\r\n  Creative Commons Attribution 4.0 (CC BY 4.0), made from NASA data. Copies taken from the Qt 3D planets example\r\n  (github.com/qt/qt3d, examples/qt3d/planets-qml/images/solarsystemscope), which ships them under the same license.\r\n\r\nAll were converted to WebP (the ring to a small PNG). Pluto has no map and stays painted.\r\n\nFlight review 01 • Models and sources\n\nTen original generated 3D assets made using Meshy 7.5 Ultra and Meshy 7 textures for Universe Explorer. Browser copies are simplified with gltfpack (meshoptimizer, Arseny Kapoulkine) and use reduced texture sizes. Three.js r128, OrbitControls and GLTFLoader are by the Three.js authors and distributed under the accompanying MIT LICENSE. Reference names identify the vehicles. No agency sponsorship or endorsement is implied.\n\nThese are visual reconstructions. Geometry, markings, engine details and simulated effects are approximate. Flags are illustrative additions. Historical spacecraft details vary between missions. The same Super Heavy and ship geometry, simulated arms and illustrative timing are used across the three booster-only replays. The upper stage is followed only until separation. Select the flight report in each replay for the historical outcome.\n\nApollo 11 • https://www.nasa.gov/mission/apollo-11/\nCrew Dragon • https://www.spacex.com/vehicles/dragon/\nFalcon 9 • https://www.spacex.com/vehicles/falcon-9/\nStarship • https://www.spacex.com/vehicles/starship/\nFlight 5 • https://www.spacex.com/launches/starship-flight-5/\nFlight 7 • https://spaceflightnow.com/2025/01/17/spacex-successfully-catches-super-heavy-booster-loses-starship-upper-stage-during-flight-7/\nFlight 8 • https://www.space.com/space-exploration/private-spaceflight/spacex-loses-starship-upper-stage-again-but-catches-giant-super-heavy-booster-during-flight-8-launch-video\nOrbital Earth • NASA Earth Observatory, Blue Marble Next Generation, July 2004. https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/\nAdditional map, flight and media credits appear in the simulation panels.\r\n";
+ hero.insertAdjacentHTML('beforeend','<br><div class="by">ACKNOWLEDGMENTS &nbsp; / &nbsp; 02</div><h2>With gratitude</h2><p>Thank you to the observers who measured these stars, the mission teams who recorded each flight, the people who maintain public archives and open software, and every author, artist, editor and community listed here. Your work gives each point on this map a story.</p><p>Search the embedded references below. Individual object, weather and mission panels also credit their data, including live updates and dynamically generated links. Each work retains its own license.</p><input id="refQ20" type="search" aria-label="Filter references" placeholder="Search by source, domain or title"><p id="tot20"></p><div id="links20"></div><button id="more20">Show more references</button><details><summary>Planet textures, flight models and mission reports</summary><div style="white-space:pre-wrap;overflow-wrap:anywhere">'+H(notes)+'</div></details><br>');
+ main.prepend(hero);
+ if(!refs20){
+   const urls=new Set();
+   function extract(s){
+     for(let u of String(s).match(/https?:\/\/[^\s"'<>|\\\x60{}]+/g)||[]){
+       u=u.replace(/&amp;/g,'&').replace(/[.,;:]+$/,'');
+       if(u.endsWith(')')&&!u.includes('('))u=u.slice(0,-1);
+       try{const a=new URL(u);if(a.hostname.includes('.')&&!/^(www\.w3\.org|localhost)$/.test(a.hostname)&&!/[+$=]$/.test(u)&&!a.username&&!a.password&&u.length<1024)urls.add(a.href)}catch{}
+     }
+   }
+   for(const s of document.scripts)extract(s.textContent);
+   for(const r of rows)extract(r.sources);
+   for(const r of hosts)extract(r.src);
+   extract(notes);extract(credits);
+   refs20=[...urls].sort().map(u=>{let title=u.replace(/^https?:\/\/(www\.)?/,'');try{title=decodeURI(title)}catch{}return [u,title.replaceAll('_',' ')]});
+ }
+ const search=hero.querySelector('input'),more=hero.querySelector('#more20');let count=20;
+ function render(){
+   const q=search.value.trim().toLowerCase(),hits=refs20.filter(([u,t])=>!q||t.toLowerCase().includes(q)||u.toLowerCase().includes(q));
+   hero.querySelector('#tot20').textContent=hits.length.toLocaleString()+' matching links';
+   hero.querySelector('#links20').innerHTML=hits.slice(0,count).map(([u,t])=>'<a target="_blank" rel="noopener noreferrer" href="'+H(u)+'">'+H(t)+' ↗</a>').join('');
+   more.hidden=count>=hits.length;
+ }
+ search.oninput=()=>{count=20;render()};more.onclick=()=>{count+=50;render()};render();
+}
+
 function creditPage(){
  main.innerHTML=`<small>Provenance · Live edition</small><h2>Sources &amp; permissions</h2><p>Uses the live Universe Explorer v13 catalogs. Each record links to its references. The additional atlas code is separately licensed. The inherited map, text and assets retain their own terms.</p>
  <div class="box" style="white-space:pre-wrap">${H(credits)}</div>
- <h3 style="margin-top:20px">Atlas additions</h3><div class="cards">${userRows.map(tile).join('')}</div>`;
+ <h3 style="margin-top:20px">Atlas additions</h3><div class="cards">${userRows.map(tile).join('')}</div>`;guide20();
 }
 function glasses(){
  main.innerHTML=`<small>USB head tracking · Live check</small><h2 id="link12"></h2><div class="line">${btn('connect','Connect glasses','go')}${btn('center','Recenter')}${btn('test','Practice without glasses')}</div><p id="status12"></p><canvas aria-label="Relative orientation crosshair"></canvas><div class="line">${[['tGlSteer','Head steering'],['tFeel9','Large controls'],['tSbs9','Stereo display']].map(([id,l])=>`<label class="line"><input type="checkbox" data-switch="${id}" ${document.getElementById(id)?.checked?'checked':''}>${l}</label>`).join('')}</div><p>Start seated with stereo off. Connect a supported USB device, hold still, then face forward and recenter. Slowly turn left and right. Confirm the crosshair follows you before closing this panel. Recenter with Shift + R. In Sky view, recentering sets your neutral pose relative to the map. It cannot establish true north.</p><p>Practice uses pointer movement only. For WebXR, open Settings → Glasses, headsets and 3D. Hardware compatibility depends on the model, browser and firmware.</p>`;

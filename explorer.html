@@ -24333,9 +24333,10 @@ function renderLoc(){
 }
 const esc2=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function setObs(o,quiet){
+  window.liveGeo9?.beforeChange();
   const d=getLocalDir();
   Object.assign(obs,{name:o.name||'',adm:o.adm||'',cc:o.cc||'',lat:Math.max(-89.99,Math.min(89.99,+o.lat)),lon:((+o.lon+540)%360)-180});
-  try{ localStorage.setItem('ue-obs',JSON.stringify(obs)); }catch(err){}
+  if(!window.liveGeo9?.temporary)try{ localStorage.setItem('ue-obs',JSON.stringify(obs)); }catch(err){}
   updateHQ(clk.ms,true); showObs(); if(typeof onObsChange==='function') onObsChange();
   if(!quiet) toast('Showing the sky from '+placeTxt()+'.');
 }
@@ -24349,12 +24350,7 @@ locList.addEventListener('click',e=>{ const b=e.target.closest('button[data-i]')
 $('#locSet').addEventListener('click',()=>{ const la=parseFloat($('#locLat').value), lo=parseFloat($('#locLon').value);
   if(!isFinite(la)||!isFinite(lo)||Math.abs(la)>90||Math.abs(lo)>180){ toast('Latitude runs from −90 to 90 and longitude from −180 to 180.'); return; }
   setObs({lat:la,lon:lo}); closeLoc(); });
-$('#locGeo').addEventListener('click',()=>{
-  if(!navigator.geolocation){ toast('This browser cannot share a location. Search for a town instead.'); return; }
-  toast('Asking the browser for your location…');
-  navigator.geolocation.getCurrentPosition(p=>{ setObs({name:'My location',lat:p.coords.latitude,lon:p.coords.longitude}); closeLoc(); },
-    ()=>toast('The browser did not share a location. Search for a town instead.'),{timeout:12000,maximumAge:600000});
-});
+$('#locGeo').addEventListener('click',()=>window.liveGeo9.open('place'));
 /* Settings switches for the horizon view */
 { const mw=$('#tMw').closest('label'), mk=(id,txt,on)=>{ const l=document.createElement('label'); l.className='t'; l.innerHTML=`${txt} <input type="checkbox" class="sw" id="${id}"${on?' checked':''}>`; return l; };
   const a=mk('tHz','View from your place (horizon)',state.hz), b=mk('tGround','Ground and hills',state.ground), c=document.createElement('div');
@@ -26054,6 +26050,93 @@ function installFocus8(){
  }}
 }
 installFocus8();
+function installGeo9(){
+ const section=document.createElement('section'),dlg=document.createElement('dialog');
+ section.id='realTimeGeo9';section.style.cssText='order:9997;background:#102437;border:1px solid #39617a;border-radius:13px;padding:12px;margin:6px 0;color:#e0f6ff;font:15px/1.4 system-ui';
+ section.innerHTML='<strong>Real-time tracker</strong><button type="button" role="switch" aria-checked="false" id="geoLive9" style="display:flex;align-items:center;justify-content:space-between;width:100%;margin:8px 0;gap:8px;padding:10px;font:600 15px system-ui;color:#b2fff1;border-radius:9px;background:#16384b">Actual location · High accuracy <span>Off</span></button><div role="status" style="font-size:14px">Use this device as your observing position.</div>';
+ panel.appendChild(section);
+ const toggle=section.querySelector('button'),status=section.querySelector('[role=status]');
+ dlg.id='geoPermission9';dlg.setAttribute('aria-labelledby','geoHeading9');dlg.style.cssText='padding:18px;margin:auto;box-sizing:border-box;max-height:88dvh;width:min(440px,92vw);overflow:auto;border:1px solid #6387a7;border-radius:17px;background:#0b2135;color:#edfaff;font:16px/1.4 system-ui;pointer-events:auto;opacity:1';
+ dlg.innerHTML='<div id="geoHeading9" style="font-size:19px;font-weight:650"></div><p></p><input type="text" aria-label="Address or coordinates" autocomplete="off" style="box-sizing:border-box;width:100%;font-size:16px;padding:9px" placeholder="US address or latitude, longitude"><div role="status"></div><div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px"><button type="button" autofocus style="padding:12px;border-radius:10px;background:#223b52;color:white;font:inherit"></button><button type="button" style="padding:12px;border-radius:10px;background:#94f6e0;color:#092131;font:600 16px system-ui"></button></div>';
+ document.body.appendChild(dlg);
+ const [no,yes]=dlg.querySelectorAll('button'),field=dlg.querySelector('input'),description=dlg.querySelector('p'),title=dlg.firstElementChild,note=dlg.querySelector('[role=status]');
+ let id=null,epoch=0,prior=null,tracking=false,temporary=false,kind='',manual=false,waiting=false,lastFix=0;
+ function paint(s){
+  toggle.setAttribute('aria-checked',String(tracking));toggle.querySelector('span').textContent=tracking?(waiting?'Finding…':'On'):'Off';status.textContent=s;
+ }
+ function end(restore=true){
+  epoch++;tracking=false;waiting=false;lastFix=0;
+  if(id!==null){navigator.geolocation.clearWatch(id);id=null}
+  const before=prior;prior=null;
+  if(restore&&before)use(before);
+  paint('Off · Device tracking stopped.');
+ }
+ function use(o){temporary=true;try{setObs(o,true)}finally{temporary=false}}
+ function close(){dlg.close();field.value='';note.textContent='';yes.disabled=false}
+ function show(fallback,reason=''){
+  manual=fallback;field.hidden=!fallback;field.value='';note.textContent='';yes.disabled=false;
+  title.textContent=fallback?'Enter a location instead?':'This is going to find this device’s actual location. Do I have your consent?';
+  description.textContent=fallback?reason+' No tracking is running. Enter coordinates locally, or send a US street address to the US Census Geocoder by choosing Use address. This sets a fixed position.':(kind==='live'?'Update your observing position while this map is visible. Turn off to return to your previous position. ':'Get one reading for this visit. ')+'Your device may also ask for permission. Accuracy varies. Enabled weather and map services may receive location data. No readings are added to saved places.';
+  no.textContent=fallback?'Cancel':'No — exit';yes.textContent=fallback?'Use address':'Yes — continue';
+  if(!dlg.open)dlg.showModal();no.focus();
+ }
+ function open(k){
+  if(dlg.open||waiting)return;
+  if(tracking){toast('Turn off live location before requesting a single position.');return}
+  kind=k;show(false)
+ }
+ function apply(la,lo,acc,live){
+  if(live&&!prior)prior={...obs};
+  if(!live&&kind==='map')MAP9.geo=false;
+  use({name:live?'Live device location':acc==null?'Manual position':'Device location',lat:la,lon:lo});
+  if(kind==='place')closeLoc();
+  if(kind==='map'){const t=document.getElementById('tMap9');if(t&&!t.checked)t.click()}
+  const msg=(live?'Live':'Fixed')+' · '+(Number.isFinite(acc)?'Reported accuracy ±'+Math.ceil(acc)+' m':'Manual location')+' · '+new Date().toLocaleTimeString();
+  paint(msg);if(!live){toast(msg);if(kind==='map')map9Status(msg)}
+ }
+ function start(){
+  const token=++epoch,live=kind==='live';tracking=live;waiting=true;paint('Waiting for location permission or a reading…');
+  function fail(err){if(token!==epoch)return;end();if(!document.hidden)show(true,err?.code===1?'Location permission was denied.':err?.code===3?'The location request timed out.':'Device location is unavailable.')}
+  function success(p){
+   if(token!==epoch||document.hidden)return;
+   const {latitude:lat,longitude:lon,accuracy:acc}=p.coords;
+   if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return fail();
+   if(lastFix&&Date.now()-lastFix<2000)return;
+   waiting=false;lastFix=Date.now();apply(lat,lon,acc,live);if(!live){epoch++;lastFix=0}
+  }
+  const options={enableHighAccuracy:true,maximumAge:0,timeout:20000};
+  try{if(live)id=navigator.geolocation.watchPosition(success,fail,options);else navigator.geolocation.getCurrentPosition(success,fail,options)}catch(e){fail(e)}
+ }
+ no.onclick=()=>{epoch++;close()};
+ dlg.addEventListener("close",()=>{if(!dlg.open&&manual){epoch++;field.value=""}});
+ dlg.oncancel=e=>{e.preventDefault();no.click()};
+ dlg.addEventListener('keydown',e=>e.stopPropagation());
+ yes.onclick=async e=>{
+  if(!e.isTrusted)return;
+  if(!manual){close();start();return}
+  const q=field.value.trim();if(!q){note.textContent='Enter coordinates or a US address.';return}
+  const token=++epoch;yes.disabled=true;
+  try{
+   let point=map9ParseLL(q);
+   if(!point){
+    if(!/[a-z]/i.test(q))throw Error();
+    note.textContent='Looking up the address…';
+    const m=(await map9Geocode(q))?.result?.addressMatches?.[0]?.coordinates;if(!m)throw Error();point=[m.y,m.x]
+   }
+   if(epoch!==token||!dlg.open)return;
+   if(!point.every(Number.isFinite)||Math.abs(point[0])>90||Math.abs(point[1])>180)throw Error();
+   close();apply(point[0],point[1],null,false)
+  }catch{if(epoch===token){note.textContent='No match. Try a full US address or latitude, longitude.';yes.disabled=false}}
+ };
+ toggle.onclick=()=>tracking?end():open('live');
+ const stop=()=>{if(dlg.open)no.click();if(tracking||waiting)end()};
+ window.addEventListener('pagehide',stop);
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});
+ return {open,stop,get pending(){return waiting},get temporary(){return temporary},beforeChange(){if(!temporary&&(tracking||waiting))end(false)}};
+}
+window.liveGeo9=installGeo9();
+
+
 
 
 function voiceIndex25(){
@@ -26067,7 +26150,7 @@ function voiceIndex25(){
  document.body.append(dialog);
  const input=dialog.querySelector('input'),list=dialog.querySelector('article');
  const groups=[
- ['Focus and orientation',['Portrait · Landscape','In Head View beta 8 say Switch to portrait or Switch to landscape to rotate the phone controls.'],['Sharpen · Blur','Move focus ten points. Say Focus 40 or Focus minus 20.'],['Focus off','Bypass the map filter. Keyboard shortcut Alt+0.'],['Optical focus','A visual aid only. This does not replace an eye exam or corrective lenses.']],['Navigation and controls',['Take me back','Return to the previous target or camera view. Backward changes time instead.'],['Reset','Restore this map’s default settings and startup view. Keeps saved pins and custom photos. Reset view only resets the camera.'],['Where is the Moon','Show the requested object and its direction, even below the horizon. Say Where is it to hear the altitude of a selection.'],['Pan left · Look up','Also right, down, turn or tilt. Reset camera restores the launch camera.'],['Press [button name]','Use the displayed name. Say Expand or Collapse followed by a section. Permission prompts and private actions require touch.'],['Set [setting] to [value]','Set a slider, date, field or list selection. Say Now for the current time.'],['Open settings · Close settings','Read section names. Say List commands for help.']],['Views',['Switch views','Toggle between Sky and Solar System or between launch and solar cameras. Also “change view”, “swap views”, “next view” or “toggle view”.'],['Switch to sky view','Sky, night sky, star field or starfield. During a launch this selects the ground camera.'],['Switch to solar system view','Solar, solar view, solar system or space view.'],['Switch to ground view','Look down at the local ground map. During a launch, return to the pad camera without restarting. Also “ground map” or “launch pad”.'],['Map two · Explorer','Switch between Map V2 and Explorer. This reloads the map.']],
+ ['Focus and orientation',['Portrait · Landscape','In Head View beta 8 say Switch to portrait or Switch to landscape to rotate the phone controls.'],['Sharpen · Blur','Move focus ten points. Say Focus 40 or Focus minus 20.'],['Focus off','Bypass the map filter. Keyboard shortcut Alt+0.'],['Optical focus','A visual aid only. This does not replace an eye exam or corrective lenses.']],['Navigation and controls',['Start location tracking · Stop location tracking','Review the consent prompt on the device. Location tracking stops when the map is hidden.'],['Take me back','Return to the previous target or camera view. Backward changes time instead.'],['Reset','Restore this map’s default settings and startup view. Keeps saved pins and custom photos. Reset view only resets the camera.'],['Where is the Moon','Show the requested object and its direction, even below the horizon. Say Where is it to hear the altitude of a selection.'],['Pan left · Look up','Also right, down, turn or tilt. Reset camera restores the launch camera.'],['Press [button name]','Use the displayed name. Say Expand or Collapse followed by a section. Permission prompts and private actions require touch.'],['Set [setting] to [value]','Set a slider, date, field or list selection. Say Now for the current time.'],['Open settings · Close settings','Read section names. Say List commands for help.']],['Views',['Switch views','Toggle between Sky and Solar System or between launch and solar cameras. Also “change view”, “swap views”, “next view” or “toggle view”.'],['Switch to sky view','Sky, night sky, star field or starfield. During a launch this selects the ground camera.'],['Switch to solar system view','Solar, solar view, solar system or space view.'],['Switch to ground view','Look down at the local ground map. During a launch, return to the pad camera without restarting. Also “ground map” or “launch pad”.'],['Map two · Explorer','Switch between Map V2 and Explorer. This reloads the map.']],
  ['Find and navigate',['Sirius · ISS · JWST · Mars','Say a name or use Find, Show me, Select, Search for, Go to, Locate, Take me to, Open or Tell me about followed by a target.'],['Star Trek · Stargate · Babylon five','Say a tracked series or work to visit its mapped locations.'],['Next · Previous','Move between matches. Also “next result” and “previous result”.'],['Result one · Number two · Option three','Choose a numbered match. Use one through five.'],['Observe from London','Search for a city. Also “city” or “location” followed by a place.'],['Hurricane Katrina','Find a weather record by saying hurricane, storm or typhoon followed by a name.']],
  ['Camera and reading',['Zoom in · Zoom out','Center the chosen object and change distance. Add a factor, for example “zoom in two times”.'],['Center · Center target','Center the selection. Also “center it”, “center selection” or “center selected object”.'],['Reset view','Reset the map camera.'],['Read · Repeat','Hear the last description again. Also “read again”, “read that”, “describe” or “tell me more”.'],['Reading on · Reading off','Enable or mute automatic descriptions.'],['Close','Dismiss the object popup and search results.']],
  ['Headset and microphone',['Lock view · Unlock view','Enable or disable headset steering. Also “lock headset” and “unlock headset”.'],['Freeze · Resume','Hold or resume head steering. Resume also plays time when steering is not frozen.'],['Recenter','Set your current head direction as forward.'],['Mic off · Microphone off','Return to touch controls. Tap Mic to start listening again.']],
@@ -26108,11 +26191,13 @@ function labels27(el){
 }
 function controls27(){
  return Array.from(document.querySelectorAll('button,summary,[role=button],input,select,textarea')).filter(el=>{
-  if(el.disabled||el.closest('[hidden],dialog:not([open]),#voiceList25,template,#feel9')||el.matches('input[type=file],input[type=password],input[type=hidden],input[type=submit]'))return false;
+  if(el.disabled||el.closest('[hidden],#geoPermission9,dialog:not([open]),#voiceList25,template,#feel9')||el.matches('input[type=file],input[type=password],input[type=hidden],input[type=submit]'))return false;
   return labels27(el).length>0
  })
 }
 function run27(s,say){
+ if(/^(stop location tracking|turn off live location|stop live location)$/.test(s)){window.liveGeo9.stop();say('Location tracking off');return true}
+ if(/^(turn on live location|start location tracking)$/.test(s)){window.liveGeo9.open('live');say('Review location consent on the screen');return true}
  if(window.mapFocus8?.command(s,say))return true;
  if(s==='take me back'||s==='previous view'||s==='last target'){if(!nav27.back())say('No previous view yet.');return true}
  if(s==='reset'||s==='factory reset'){resetOptions27();return true}
@@ -26214,7 +26299,7 @@ function only23(on){if(on)window.edit23.secure();
   document.activeElement?.blur();findClose();hideTip();
   panel.classList.remove('open');menuBtn.setAttribute('aria-expanded','false');
   if(galOpen)setGallery(false);
-  for(const d of document.querySelectorAll('dialog[open]:not(.catch22)'))d.close();
+  for(const d of document.querySelectorAll('dialog[open]:not(.catch22):not(#geoPermission9)'))d.close();
   for(const n of document.querySelectorAll('#help9,.on#locBox'))n.classList.remove('on');
   if(typeof locBox!=='undefined')locBox.classList.remove('on');
  }
@@ -28806,23 +28891,12 @@ body.map9 #map9Cr{display:block} #map9Cr.warn{font:600 13px var(--ui,system-ui);
       mapOn(); map9Status('Found: '+m.matchedAddress); }
     catch(err){ map9Status(String(err&&err.message||err)); } };
   document.getElementById('map9Go').addEventListener('click',go);
-  const ask=document.getElementById('map9Ask');
-  document.getElementById('map9Dev').addEventListener('click',()=>{ ask.hidden=false; });
+  document.getElementById('map9Ask').remove();
+  document.getElementById('map9Dev').addEventListener('click',()=>window.liveGeo9.open('map'));
   document.getElementById('map9Down').addEventListener('click',()=>{ if(!MAP9.on){ const t=document.getElementById('tMap9'); t.checked=true; t.dispatchEvent(new Event('change')); }
     if(state.mode!=='sky') setMode('sky'); slew=null; gTrack=null; state.vy=state.vp=0; state.pitch=-1.2; state.tFov=state.fov=Math.max(state.fov,60);
     toast(MAP9.ready?'Looking down at the ground map.':map9Blocked()?'This preview page blocks outside maps, so the ground map is blank here.':'Looking down. The map shows here once it has loaded.'); });
-  document.getElementById('map9No').addEventListener('click',()=>{ ask.hidden=true; map9Status('Not using the device location. Type an address or coordinates instead.'); });
-  document.getElementById('map9Yes').addEventListener('click',()=>{ ask.hidden=true;
-    if(!navigator.geolocation){ map9Status('This browser cannot share a location. Type an address or coordinates instead.'); return; }
-    map9Status('Waiting for the device location…');
-    navigator.geolocation.getCurrentPosition(p=>{
-      const la=p.coords.latitude, lo=p.coords.longitude, acc=p.coords.accuracy;
-      let keep=null; try{ keep=localStorage.getItem('ue-obs'); }catch(e){}
-      MAP9.geo=false; setObs({name:'My location (device)',lat:la,lon:lo});
-      try{ if(keep===null) localStorage.removeItem('ue-obs'); else localStorage.setItem('ue-obs',keep); }catch(e){}   // not saved for next visit
-      mapOn(); map9Status('Centred on your device location'+(isFinite(acc)?', good to about '+(acc>=1000?(acc/1000).toFixed(1)+' km':Math.round(acc)+' m'):'')+'.');
-    }, err=>{ map9Status(map9Blocked()?MAP9_PREV:(err&&err.code===1?'Location was not allowed.':'The device location could not be found.')+' Type an address or coordinates instead.'); },
-    {enableHighAccuracy:true,timeout:20000,maximumAge:0}); });
+
   nav20.attach(document.getElementById('map9Addr'));document.getElementById('map9Addr').addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); go(); } });
   map9Credit(); } }
 SKY2.map9={MAP9,MAP9L,map9Build,map9Box,merc,map9Geocode,map9ParseLL};
@@ -31619,10 +31693,10 @@ window.addEventListener('pointerdown',e=>{
 window.addEventListener('contextmenu',e=>{
  if(pair12&&(e.target===cv||tip.contains(e.target))){e.preventDefault();e.stopImmediatePropagation()}
 },true);
-window.addEventListener('keydown',e=>{if(pair12&&['Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','a','s','d'].includes(e.key)&&!e.target.closest?.('input,select,textarea'))release12()},true);
+window.addEventListener('keydown',e=>{if(pair12&&!e.target.closest?.('#geoPermission9')&&['Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','a','s','d'].includes(e.key)&&!e.target.closest?.('input,select,textarea'))release12()},true);
 cv.addEventListener('pointermove',e=>{if(pair12&&drag&&drag.moved>6&&e.buttons===1)release12()});
 window.addEventListener('click',e=>{
- if(pair12&&e.target.closest?.('#zfree,#gBtn,#atlasLaunch,#panel button,#route12 button,#gateHud12 button'))release12()
+ if(pair12&&e.target.closest?.('#zfree,#gBtn,#atlasLaunch,#panel button:not(#geoLive9):not(#map9Dev),#route12 button,#gateHud12 button'))release12()
 },true);
 function track12(){
  const p=pair12;if(!p)return;

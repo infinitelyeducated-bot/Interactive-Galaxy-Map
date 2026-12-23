@@ -23221,7 +23221,7 @@ function endPtr(e){
     const now=performance.now();
     if(e.type==='pointerup'&&(drag.touch?Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<14&&drag.moved<36:drag.moved<7&&now-drag.t0<450)){                 // a click or tap
       const o=pick(e.clientX,e.clientY,drag.touch);
-      select12(drag.touch?dot22(e.clientX,e.clientY,o):o,e);
+      select12(drag.touch?dot22(e.clientX,e.clientY,o):o,e);if(drag?.touch&&window.hands21&&selected&&!Range14.active)center24();
       state.vy=state.vp=0;
     } else if(now-drag.t>90){ state.vy=state.vp=0; }   // released after holding still: no fling
     drag=null; cv.classList.remove('drag');
@@ -25780,6 +25780,42 @@ if(typeof SKY2==='object') SKY2.focusMode={fz,fzKeyNow,fzMatch,get level(){ retu
 #findList .fn{padding:6px 14px;color:#8a9db4;font-size:12px;font-style:italic}
 #findList .fx{padding:10px 14px;color:#b9c8da}`; document.head.appendChild(st); }
 
+function center24(k=1){
+ if(VSH9.applied){camera.clearViewOffset();fcam.clearViewOffset();VSH9.cur=VSH9.tgt=0;VSH9.applied=false}
+ if(DIR9.glassesOn()&&GL9.ready()){
+   GL9.recentre();GLS.base=GLS.applied=GLS.solBase=GLS.solApplied=null
+ }
+ const catchFrame=catchDoc23();
+ if(catchFrame){catchFrame.defaultView.zoom24?.(k);return}
+ if(Range14.active){Range14.zoom24(k);return}
+ const o=selected;
+ if(state.mode==='sky'){
+   const dir=o&&(o.skyV||o.v||o.u);
+   if(dir?.isVector3&&dir.lengthSq()>0){
+     slew=null;state.vy=state.vp=0;setDir(dir);
+   }
+   state.tFov=clampFov(state.tFov*k);
+ }else if(o&&objPos(o)?.isVector3){
+   if(fly.anim?.o===o){fly.anim.d1=Math.max(minDist(o),Math.min(4e5,fly.anim.d1*k));return}
+   if(fly.follow!==o){
+     const delta=fcam.position.clone().sub(objPos(o)),d=delta.length();
+     if(!d)delta.set(0,0,1);
+     fly.anim=null;fly.vel.set(0,0,0);setFollow(o,Math.max(d,minDist(o)),delta.normalize());updateFreeBtn()
+   }
+   dolly(k);
+ }else if(o?.v?.isVector3){
+   setMode('sky');selected=o;center24(k)
+ }else if(k!==1)dolly(k);
+}
+function commandZoom24(text){
+ const s=text.toLowerCase().replace(/[.!?]+$/,'').trim();
+ if(/^(center|centre|center it|centre it|center target|center on target|center selection|center on selection|center selected object)$/.test(s)){center24();return true}
+ const m=s.match(/^zoom (in|out)(?: (?:on|from) (?:it|the target|the selected object))?(?: (?:by )?(two|three|four|five|\d+)(?: times|x)?)?$/);
+ if(!m)return false;
+ const factor=Math.min(10,Math.max(1.1,({two:2,three:3,four:4,five:5})[m[2]]||Number(m[2])||1.5));
+ center24(m[1]==='in'?1/factor:factor);return true
+}
+
 function catchDoc23(){return document.querySelector('.catch22[open] iframe')?.contentDocument}
 function catchUI23(){
  const c=catchDoc23();if(!c)return;
@@ -25861,6 +25897,7 @@ if(/UniverseHeadView\/[56]\b/.test(navigator.userAgent)){
    if(DIR9.glassesOn()&&GL9.ready())GL9.recentre();
    findPick(position22,true);
    if(r.o?.kind==='simdot'){setMode('sky');selected=r.o;slewTo(r.o.u,24);showTip(r.o)}
+   if(r.o?.kind==='simdot')center24();
    if(galOpen&&!r.o&&r.go&&selected?.kind==='fic')setGallery(false);
    forced=true;
  }
@@ -25878,6 +25915,7 @@ if(/UniverseHeadView\/[56]\b/.test(navigator.userAgent)){
    },
    command:text=>{
      const s=text.trim().toLowerCase().replace(/[.?!]+$/,'');
+     if(commandZoom24(s))return;
      if(/^(read|repeat|read again|read that|describe|tell me more)$/.test(s)){pending=latest||'Select an object first.';return}
      if(s==='reading off'){enabled=false;pending='';return}
      if(s==='reading on'){enabled=true;forced=true;return}
@@ -26108,7 +26146,7 @@ function findOpen(inp,pri){ if(inp&&inp.nodeType===1){ findX.inp=inp; findX.pri=
 function findClose(){ findX.open=false; findList.classList.remove('on'); const i=findInp(); if(i) i.setAttribute('aria-expanded','false'); }
 function findPick(i,voice22=false){ const r=findX.shown[i]; if(!r) return; findClose(); const inp=findInp(); if(inp.id==='findIn') inp.value=''; inp.blur();
   nav20.reset();if(r.go) r.go(); else if(r.o) focus(r.o);
-  if(!voice22&&state.mode==="sky"&&(DIR9.glassesOn()||phone.on||XR9.presenting()))slew=null;
+  if(window.hands21&&selected&&!Range14.active)center24();else if(!voice22&&state.mode==="sky"&&(DIR9.glassesOn()||phone.on||XR9.presenting()))slew=null;
   if(innerWidth<=700||coarse){ panel.classList.remove('open'); menuBtn.setAttribute('aria-expanded',false); } }
 function findAct(d){ const rows=findList.querySelectorAll('.fr'); if(!rows.length) return;
   if(findX.act>=0&&rows[findX.act]) rows[findX.act].classList.remove('act');
@@ -27309,7 +27347,7 @@ function vsh9Target(){
   return VSH9.tgt;
 }
 function vsh9Frame(){
-  VSH9.tgt=vsh9Target();
+  VSH9.tgt=window.hands21?0:vsh9Target();
   const d=VSH9.tgt-VSH9.cur; if(Math.abs(d)<0.5&&!VSH9.applied&&!VSH9.tgt) return;
   VSH9.cur=Math.abs(d)<0.5?VSH9.tgt:VSH9.cur+d*0.18;
   if(Math.abs(VSH9.cur)<0.5&&!VSH9.tgt){ VSH9.cur=0; camera.clearViewOffset(); fcam.clearViewOffset(); VSH9.applied=false; return; }
@@ -31129,7 +31167,7 @@ function afterModels(){
  suppress14(play);
  for(const q of [...lFlash,...lAsc,...lPath,lHeads,gFlash])q.visible=false;
 }
-return {catalog,catch19,start,update,before,draw,end,afterModels,get active(){return play}};
+return {zoom24:k=>{view16().look.identity();zoom16(k)},catalog,catch19,start,update,before,draw,end,afterModels,get active(){return play}};
 })();
 
 
@@ -31722,7 +31760,7 @@ function guide20(){
  ['04   Fly a mission','Choose Watch a launch and search by mission, rocket, site or year. Open a flight and use the timeline or event controls to skip between stages. Drag to orbit the vehicle and scroll or pinch to change distance. Read the flight notes for estimated segments. Recording links and synchronization depend on the mission.'],
  ['05   Atlas and fiction','Explore searches by title, creator and place. Check each entry for its real counterpart and evidence. A fictional name can share a sightline with a catalogued star. Review tags flag uncertain associations. Try Journeys for a guided route or Gates for a dialing sequence.'],
  ['06   Weather and satellites','Choose your observing place, enable the desired weather or satellite layers and check their timestamps. Search storms by name or year. Online layers need a connection. Satellite positions are predictions from orbital elements.'],
- ['07   Phone and theater glasses','In Head View beta 6, tap Lock for display and tracking. Hold Lock to toggle the display separately. Tap Mic and say “Find Sirius”, “Repeat”, “Reading off” or “Mic off”. Tap to restore hidden controls after four seconds. Hold Mic to change maps. Hold a movable panel for three seconds until highlighted, drag to move, pinch to scale, then double tap to secure. While Mic is on only the microphone toggle stays visible. Say Backward, Pause or Forward to control time. Say a star, series, or mission name. Try Star Trek, Next, Watch Apollo 11, Next event, 10 times speed, Exit flight, or Turn on constellation lines. Say Result two to choose from matches. Head View checks connected audio devices automatically. Shokz appears on the Mic button when detected by product name. Narration waits for a recognized Shokz output and pauses on disconnect. Reconnect, enable Mic again and say “Repeat” if needed. The app requests a matching headset microphone when available. Android speech services may choose another input. Embedded video and other media follow Samsung Media output. Keep your phone in landscape for a wide frame. Face forward and allow USB access. Double-tap the map to freeze or resume steering. Recenter sets forward again. If the arrow points down, the object may be below your horizon. Voice search sends a single request to your device or browser speech service, which may process audio online. Typing always works.']
+ ['07   Phone and theater glasses','In Head View beta 6, tap Lock for display and tracking. Hold Lock to toggle the display separately. Tap Mic and say “Find Sirius”, “Repeat”, “Reading off” or “Mic off”. Tap to restore hidden controls after four seconds. Hold Mic to change maps. Hold a movable panel for three seconds until highlighted, drag to move, pinch to scale, then double tap to secure. While Mic is on only the microphone toggle stays visible. Say Backward, Pause or Forward to control time. Say Zoom in, Zoom out or Center to return to the selected target. Say a star, series, or mission name. Try Star Trek, Next, Watch Apollo 11, Next event, 10 times speed, Exit flight, or Turn on constellation lines. Say Result two to choose from matches. Head View checks connected audio devices automatically. Shokz appears on the Mic button when detected by product name. Narration waits for a recognized Shokz output and pauses on disconnect. Reconnect, enable Mic again and say “Repeat” if needed. The app requests a matching headset microphone when available. Android speech services may choose another input. Embedded video and other media follow Samsung Media output. Keep your phone in landscape for a wide frame. Face forward and allow USB access. Double-tap the map to freeze or resume steering. Recenter sets forward again. If the arrow points down, the object may be below your horizon. Voice search sends a single request to your device or browser speech service, which may process audio online. Typing always works.']
  ];
  for(const [name,text] of topics)hero.insertAdjacentHTML('beforeend','<details'+(name===topics[0][0]?' open':'')+'><summary>'+H(name)+'</summary><p>'+H(text)+'</p></details>');
  for(const section of document.querySelectorAll('#help9 section')){

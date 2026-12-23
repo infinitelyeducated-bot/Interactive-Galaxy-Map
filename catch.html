@@ -19,6 +19,7 @@ $('name19').textContent='Flight '+n+' · '+record[0]+' · '+record[1];$('source'
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(43,1,.2,900000),ren=new T.WebGLRenderer({antialias:true,logarithmicDepthBuffer:true});
 ren.setPixelRatio(Math.min(devicePixelRatio,1.7));ren.outputEncoding=T.sRGBEncoding;ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.78;document.body.prepend(ren.domElement);
 const ctl=new T.OrbitControls(cam,ren.domElement);ctl.enablePan=false;ctl.minDistance=11;ctl.maxDistance=400000;
+window.zoom24=k=>{cam.position.sub(ctl.target).multiplyScalar(k);ctl.target.set(0,0,0);ctl.update()};
 function reset(){cam.position.set(108,41,198);ctl.target.set(0,0,0);ctl.update()}reset();$('reset').onclick=reset;
 onresize=()=>{ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()};onresize();
 scene.background=new T.Color();scene.fog=new T.FogExp2(0x93c6df,.00015);

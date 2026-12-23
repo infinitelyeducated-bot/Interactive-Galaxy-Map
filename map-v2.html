@@ -21170,6 +21170,96 @@ const EQ2GAL = [[-0.0548755604,-0.8734370902,-0.4838350155],[0.4941094279,-0.444
    scene/camera: the celestial sphere seen from Earth (sky view, and the backdrop of the solar system view).
    solar/fcam:   the solar system in AU, ecliptic plane horizontal, for free flight. */
 const cv = $('#c');
+window.edit23=(()=>{
+ let active=null,hold=null,timer,base,lastTap=0,suppress=0;
+ const points=new Map(),css=document.createElement('style');
+ css.textContent='.edit23{outline:2px solid #72ffe2!important;outline-offset:-2px;transition:none!important;z-index:998!important}body.adjust23,body.adjust23 *{touch-action:none!important;user-select:none!important;-webkit-user-select:none!important}body.adjust23 #editHint23{display:block}#editHint23{display:none;position:fixed;top:3px;left:50%;transform:translateX(-50%);pointer-events:none;z-index:10000;background:#053033ed;color:#afffed;font:600 14px system-ui;padding:4px 8px;border-radius:8px;text-align:center}';
+ document.head.append(css);
+ const hint=document.createElement('div');hint.id='editHint23';document.body.append(hint);
+ const stop=e=>{if(e.cancelable)e.preventDefault();e.stopImmediatePropagation()};
+ const cancel=()=>{clearTimeout(timer);hold=null};
+ const gesture=()=>{
+  const [a,b]=points.values();if(!a)return null;
+  return b?{x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))}:{x:a.x,y:a.y,d:0}
+ };
+ function remember(){const el=active;if(!el)return;
+  const r=el.getBoundingClientRect();
+  base={r,g:gesture(),s:el===tip?winScale('tip'):parseFloat(el.style.scale)||1}
+ }
+ function put(x,y,s){
+  const el=active;if(!el)return;
+  const w=el.offsetWidth||1,h=el.offsetHeight||1;
+  const flight=el.matches('#range14 .tele'),edge=flight?document.querySelector('#range14 .deck').getBoundingClientRect().left-4:innerWidth;
+  const limit=Math.min(2.2,edge/w,innerHeight/h);
+  s=Math.min(limit,Math.max(.6,s));
+  x=clampN(x,0,Math.max(0,edge-w*s));y=clampN(y,0,Math.max(0,innerHeight-h*s));
+  if(flight){Object.assign(el.style,{transformOrigin:'0 0',scale:String(s),left:x+'px',top:y+'px',right:'auto',bottom:'auto'});}
+  else if(el===tip){
+   layout.tip={...layout.tip,s,p:[x/Math.max(1,innerWidth-w*s),y/Math.max(1,innerHeight-80)]};tipPinApply()
+  }else{
+   layout[el.id]={...layout[el.id],s,x:x/Math.max(1,innerWidth-w*s),y:y/Math.max(1,innerHeight-h*s),touch23:true};applyPos(el.id)
+  }
+  hint.textContent='Move · Pinch '+Math.round(s*100)+'% · Double tap to secure';
+ }
+ function secure(){
+  if(!active)return false;
+  const el=active;active=null;cancel();points.clear();lastTap=0;
+  el.classList.remove('edit23');document.body.classList.remove('adjust23');
+  suppress=performance.now()+400;
+  if(el.matches('#range14 .tele')){
+    try{v2Settings.setItem('flightPanel23',JSON.stringify([el.style.left,el.style.top,el.style.scale]))}catch{}
+  }else{saveLayout();ovlTick()}
+  return true
+ }
+ function begin(){
+  if(!hold||!hold.el.isConnected||document.body.classList.contains('mic23'))return;
+  const {el,id,x,y}=hold;cancel();active=el;points.set(id,{x,y,moved:true});
+  const r=el.getBoundingClientRect();
+  el.classList.add('edit23');document.body.classList.add('adjust23');el.style.translate='';
+  if(el!==tip&&!el.matches('#range14 .tele'))detach(el);
+  put(r.left,r.top,el===tip?winScale('tip'):parseFloat(el.style.scale)||1);
+  remember();try{el.setPointerCapture(id)}catch{}
+ }
+ function pointer(e){
+  if(e.pointerType!=='touch')return;
+  const x=e.clientX,y=e.clientY,id=e.pointerId;
+  if(!active){
+   if(e.type==='pointerdown'){
+    cancel();if(!e.isPrimary||typeof MOVABLE==='undefined'||document.body.classList.contains('mic23'))return;
+    const el=e.target.closest(MOVABLE.map(k=>'#'+k).join(',')+',#tip,#range14 .tele');
+    if(!el||e.target.closest('input,textarea,select,canvas,video,audio'))return;
+    hold={el,id,x,y};timer=setTimeout(begin,3000);
+    if(e.target.closest('#utc16,#size16,#tipM,.grab'))stop(e)
+   }else if(hold&&hold.id===id&&(e.type!=='pointermove'||Math.hypot(x-hold.x,y-hold.y)>10))cancel();
+   return
+  }
+  stop(e);
+  if(!active.isConnected){secure();return}
+  if(e.type==='pointerdown'){
+   points.set(id,{x,y,x0:x,y0:y,t:performance.now()});if(points.size>1){for(const p of points.values())p.moved=true;lastTap=0}
+   try{active.setPointerCapture(id)}catch{}remember();return
+  }
+  const p=points.get(id);if(!p)return;
+  if(e.type==='pointermove'){
+    p.x=x;p.y=y;if(Math.hypot(x-p.x0,y-p.y0)>7)p.moved=true;
+    const g=gesture(),k=base.g.d?g.d/base.g.d:1;
+    put(g.x-(base.g.x-base.r.left)*k,g.y-(base.g.y-base.r.top)*k,base.s*k);
+  }else{
+   points.delete(id);
+   const now=performance.now();
+   if(e.type==='pointerup'&&!p.moved&&now-p.t<350){
+    if(lastTap&&now-lastTap<400){secure();return}lastTap=now
+   }else lastTap=0;
+   remember();
+  }
+ }
+ for(const type of ['pointerdown','pointermove','pointerup','pointercancel'])window.addEventListener(type,pointer,{capture:true,passive:false});
+ window.addEventListener('contextmenu',e=>{if(hold||active)stop(e)},true);
+ window.addEventListener('click',e=>{if(active||performance.now()<suppress)stop(e)},true);
+ window.addEventListener('blur',()=>{cancel();secure()});
+ return {secure,get active(){return !!active},get el(){return active}};
+})();
+
 const nav20=(()=>{
  const native=/UniverseHeadView\/3\b/.test(navigator.userAgent);
  const restore=document.createElement('button'), arrow=document.createElement('canvas');
@@ -23271,7 +23361,7 @@ function detach(el){
 }
 function applyPos(id){
   const el=$('#'+id), p=layout[id];
-  if(!p||(id==='gallery'&&phoneish())){
+  if(!p||(id==='gallery'&&phoneish()&&!p.touch23)){
     for(const k of ['position','left','top','right','bottom','transform','margin','width','height','scale','transformOrigin']) el.style[k]='';
     if(id==='modes'||id==='clock'){ if(el.parentNode!==dock){ if(id==='modes') dock.insertBefore(el,dock.firstChild); else dock.appendChild(el); } }
     return;
@@ -25686,7 +25776,55 @@ if(typeof SKY2==='object') SKY2.focusMode={fz,fzKeyNow,fzMatch,get level(){ retu
 #findList .fn{padding:6px 14px;color:#8a9db4;font-size:12px;font-style:italic}
 #findList .fx{padding:10px 14px;color:#b9c8da}`; document.head.appendChild(st); }
 
-if(/UniverseHeadView\/5\b/.test(navigator.userAgent)){
+function catchDoc23(){return document.querySelector('.catch22[open] iframe')?.contentDocument}
+function catchUI23(){
+ const c=catchDoc23();if(!c)return;
+ for(const node of c.querySelectorAll('footer,section'))node.style.visibility=document.body.matches('.idle21,.mic23')?'hidden':'';
+}
+function playing23(){const c=catchDoc23();return c?c.querySelector('#play19')?.textContent==='Pause':clk.play}
+function time23(dir){
+ const c=catchDoc23();
+ if(c){
+  const play=c.querySelector('#play19'),rate=c.querySelector('#speed19'),bar=c.querySelector('#time19');
+  if(!play||!rate||!bar)return;
+  if(!dir){play.click();return}
+  const v=dir*Math.abs(+rate.value||1);
+  if(!Array.from(rate.options).some(o=>+o.value===v))rate.add(new Option(String(v),String(v)));
+  rate.value=String(v);
+  if(v<0&&+bar.value>=410){bar.value=409.95;bar.dispatchEvent(new Event('input'))}
+  if(!playing23())play.click();
+  if(v<0&&!c.watch23){c.watch23=c.defaultView.setInterval(()=>{
+   if(+bar.value<=-5&&+rate.value<0){bar.value=-5;bar.dispatchEvent(new Event('input'))}
+  },60)}
+  return
+ }
+ const p=Range14.active;
+ if(p){
+  if(dir===0){document.querySelector('#range14 [data-r=pause]')?.click();return}
+  p.tick16=performance.now();p.speed16=dir*Math.abs(p.speed16||RATES[clk.idx]||1);
+  if(dir>0&&clk.ms>=p.L.t+p.end*1000)clk.ms=p.L.t-12000;
+  clk.play=true;p.tick18?.(p.tick16,true);return
+ }
+ clockUser();
+ if(!dir)clk.play=!clk.play;
+ else{clk.idx=RATES.indexOf(dir*Math.abs(RATES[clk.idx]));clk.play=true}
+ updateClockUI()
+}
+function only23(on){if(on)window.edit23.secure();
+ document.body.classList.toggle('mic23',on);
+ if(on){
+  document.activeElement?.blur();findClose();hideTip();
+  panel.classList.remove('open');menuBtn.setAttribute('aria-expanded','false');
+  if(galOpen)setGallery(false);
+  for(const d of document.querySelectorAll('dialog[open]:not(.catch22)'))d.close();
+  for(const n of document.querySelectorAll('#help9,.on#locBox'))n.classList.remove('on');
+  if(typeof locBox!=='undefined')locBox.classList.remove('on');
+ }
+ catchUI23()
+}
+
+if(/UniverseHeadView\/[56]\b/.test(navigator.userAgent)){
+ if(navigator.userAgent.includes("UniverseHeadView/6"))document.body.classList.add("head23");
  const style=document.createElement('style');
  style.textContent='body.idle21>:not(#c):not(#bearing20),body.idle21 dialog,body.idle21 dialog::backdrop{transition:none!important;opacity:0!important;pointer-events:none!important}body.idle21 dialog.catch22[open],body.idle21 #a12[open]:has(canvas[aria-label*=relative]){opacity:1!important}body.idle21 .catch22>div,body.idle21 #a12:has(canvas[aria-label*=relative]) :is(header,nav,main>*:not(canvas)){visibility:hidden!important}#hide20,.mic20{display:none!important}';
  document.head.append(style);
@@ -25722,10 +25860,10 @@ if(/UniverseHeadView\/5\b/.test(navigator.userAgent)){
    if(galOpen&&!r.o&&r.go&&selected?.kind==='fic')setGallery(false);
    forced=true;
  }
- window.hands21={
+ window.hands21={time:time23,playing:playing23,voiceOnly:only23,
    announce:text=>{if(enabled)pending=text},
 
-   idle:on=>{document.body.classList.toggle('idle21',on);const c=document.querySelector('.catch22 iframe')?.contentDocument;if(c)for(const n of c.querySelectorAll('section,footer'))n.style.visibility=on?'hidden':'';if(!on){idleWake();document.body.classList.remove('clear20')}},
+   idle:on=>{if(on&&window.edit23.active)return;document.body.classList.toggle('idle21',on);const c=document.querySelector('.catch22 iframe')?.contentDocument;if(c)for(const n of c.querySelectorAll('section,footer'))n.style.visibility=on||document.body.classList.contains('mic23')?'hidden':'';if(!on){idleWake();document.body.classList.remove('clear20')}},
    read:()=>{
      if(selected!==prior||forced){
        prior=selected;forced=false;
@@ -25744,6 +25882,9 @@ if(/UniverseHeadView\/5\b/.test(navigator.userAgent)){
      if(s==='reset view'){$('#reset').click();return}
      const norm22=t=>fNorm(t).replace(/[^a-z0-9]+/g,' ').trim();
      const say=t=>{prior=selected;forced=false;pending=t};
+     if(/^(back|backward|backwards|reverse|rewind|time backward|go backward)$/.test(s)){time23(-1);return}
+     if(/^(forward|forwards|time forward|go forward)$/.test(s)){time23(1);return}
+     if(/^(pause|pause time|play|resume time)$/.test(s)){if(playing23()===s.startsWith('pause'))time23(0);return}
      const current=document.querySelector('dialog.catch22[open]');
      if(current){
        const f=current.querySelector('iframe').contentDocument;
@@ -27837,8 +27978,7 @@ const feelIco={
   menu:'<svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>' };
 { const d=document.createElement('div'); d.id='feel9'; d.setAttribute('aria-label','Big buttons you can press without looking');
   d.innerHTML=`<div class="ftop"><button data-f="sky">${feelIco.sky}<span>Sky</span></button><button data-f="sol">${feelIco.sol}<span>Solar System</span></button><button data-f="re">${feelIco.re}<span>Recentre</span></button><button data-f="menu">${feelIco.menu}<span>Settings</span></button></div>
-<button class="fside fl" data-f="play">${feelIco.play}<span>Play</span></button><button class="fside fr" data-f="close">${feelIco.close}<span>Close</span></button>
-<div class="fbot"><button data-f="out">${feelIco.out}<span>Zoom out</span></button><button data-f="pick">${feelIco.pick}<span>Pick the middle</span></button><button data-f="in">${feelIco.in}<span>Zoom in</span></button></div><div id="feel9x"></div>`;
+<div class="time23"><button data-f="back">◀<span>Back</span></button><button data-f="play">Play</button><button data-f="forward">▶<span>Forward</span></button></div>`;
   document.body.appendChild(d);
   const st=document.createElement('style'); st.textContent=`#feel9{display:none;position:fixed;inset:0;z-index:40;pointer-events:none}
 body.feel9 #feel9{display:block}body.feel9 #dock{display:none!important}
@@ -27854,13 +27994,34 @@ body.feel9 #feel9{display:block}body.feel9 #dock{display:none!important}
 #feel9x:before,#feel9x:after{content:'';position:absolute;background:rgba(255,226,168,.85)}#feel9x:before{left:50%;top:-12px;bottom:-12px;width:2px;margin-left:-1px}#feel9x:after{top:50%;left:-12px;right:-12px;height:2px;margin-top:-1px}
 @media (orientation:landscape){#feel9 .ftop{height:16vh}#feel9 .fbot{height:26vh}#feel9 .fside{top:calc(16vh + 26px);bottom:calc(26vh + 26px)}}
 body.lbl9 #labels,body.lbl9 #ring,body.lbl9 #tip{visibility:hidden!important}
-body.sbs9 #hud,body.sbs9 #reticle{visibility:hidden}`;
+body.sbs9 #hud,body.sbs9 #reticle{visibility:hidden}
+body.head23 #hud,body.head23 #gate9{pointer-events:auto}body.adjust23 .edit23{opacity:1!important;visibility:visible!important}body.head23 #range14 .tele{max-width:calc(100vw - 136px)!important}body.feel9 #zoom,body.head23 #zoom,body.feel9 #menuBtn{display:none!important}
+#feel9 .ftop,#feel9 .time23{position:absolute;display:flex;flex-direction:column;gap:4px;left:auto;right:4px;top:auto;bottom:52px;min-height:0;height:auto;width:66px}
+#feel9 .ftop{bottom:auto;top:4px}
+#feel9 .ftop button,#feel9 .time23 button{width:66px;height:40px;min-height:0;flex:none!important;font:600 13px system-ui;padding:2px;gap:1px;border:1px solid #71bad1;border-radius:10px;background:#082338e8;color:#c7f8ff}
+#feel9 .time23 button{color:#ffda96;border-color:#c29e61}
+#feel9 svg{width:18px;height:18px}
+#feel9 .ftop button[data-f=sol] span{font-size:0}
+#feel9 .ftop button[data-f=sol] span:after{content:"Solar";font-size:10px}
+@media(max-height:375px){#feel9 .ftop{right:auto;left:4px;flex-direction:row;width:auto}}
+body.head23 #range14 .plate.deck{top:4px;right:4px;bottom:52px;width:114px;max-height:calc(100dvh - 56px);height:fit-content;overflow-y:auto;padding:5px;overscroll-behavior:contain}
+body.head23 #range14 .deck .keys{display:grid;grid-template-columns:1fr;gap:4px;overflow:visible}
+body.head23 #range14 .deck .keys>*{min-width:0;width:100%;box-sizing:border-box;font-size:14px;padding:3px;min-height:36px}
+body.head23 #range14 .deck #event14{display:block;font-size:10px;line-height:1.25;max-height:3.75em;overflow:auto}
+body.head23 #range14 .tele:not([style]){max-width:min(320px,calc(100vw - 136px))}
+body.head23 #range14 .media18{right:124px;max-width:calc(100vw - 144px);box-sizing:border-box}
+body.mic23>:not(#c):not(#bearing20):not(.catch22),body.mic23 dialog:not(.catch22),body.mic23 dialog::backdrop{opacity:0!important;visibility:hidden!important;transition:none!important;pointer-events:none!important}
+body.mic23 .catch22>div{display:none!important}
+body.mic23 dialog.catch22[open]{opacity:1!important;inset:0!important;max-width:none!important;max-height:none!important;width:100vw!important;height:100dvh!important;border:0!important}
+body.mic23 .catch22 iframe{height:100%!important}
+
+body.head23 #clock :is(#cPlay,#cBack,#cFwd),body.head23 #range14 [data-r=pause]{display:none!important}body.head23 #panel .t,body.head23 #panel button,body.head23 #panel summary{font-size:15px;line-height:1.25}body.head23 #panel .t{padding-block:3px}body.head23 #panel .body{padding:4px 7px}body.head23 #range14 .deck{bottom:4px!important;max-height:calc(100dvh - 8px)!important}body.head23 #range14 .deck .keys select{font-size:14px}body.head23 #range14 .deck #event14{font-size:13px}body.head23 #range14 .tele:not([style]){max-width:calc(100vw - 132px)}`;
   document.head.appendChild(st);
   const act=(f,down,b)=>{
     if(f==='in'||f==='out'){ const dir=f==='in'?1:-1; if(down){ slew=null; zoomHold=dir; if(state.mode==='sky') state.tFov=clampFov(state.tFov/Math.pow(1.25,dir)); } else zoomHold=0; return; }
     if(!down) return;
     if(f==='pick'){ const o=pick(W/2,H/2,true); if(o){ focus(o); buzz9(25); } else toast('Nothing is in the middle of the view. Turn a little and try again.'); }
-    else if(f==='play'){ clk.play=!clk.play; }
+    else if(f==='play'||f==='back'||f==='forward'){time23(f==='play'?0:f==='back'?-1:1)}
     else if(f==='close'){ selected=null; hideTip(); }
     else if(f==='re'){ if(GL9.connected){ GL9.recentre(); toast('Recentred: straight ahead is now the middle of the view.'); } else reset(); }
     else if(f==='sky'){ if(state.mode!=='sky') setMode('sky'); }
@@ -27869,7 +28030,7 @@ body.sbs9 #hud,body.sbs9 #reticle{visibility:hidden}`;
   d.addEventListener('pointerdown',e=>{ const b=e.target.closest('button[data-f]'); if(!b) return; e.preventDefault(); e.stopPropagation(); b.classList.add('dn'); buzz9(12); try{ b.setPointerCapture(e.pointerId); }catch(err){} act(b.dataset.f,true,b); });
   for(const ev of ['pointerup','pointercancel','lostpointercapture']) d.addEventListener(ev,e=>{ const b=e.target.closest&&e.target.closest('button[data-f]'); if(!b||!b.classList.contains('dn')) return; b.classList.remove('dn'); act(b.dataset.f,false,b); });
   d.addEventListener('click',e=>{ if(e.target.closest('button[data-f]')){ e.preventDefault(); e.stopPropagation(); } }); }
-FEEL9.sync=()=>{ const on=FEEL9.pref||(GL9.connected&&GLS.steer); if(on!==FEEL9.on){ FEEL9.on=on; document.body.classList.toggle('feel9',on); } };
+FEEL9.sync=()=>{ const on=!document.body.classList.contains('head23')&&(FEEL9.pref||(GL9.connected&&GLS.steer)); if(on!==FEEL9.on){ FEEL9.on=on; document.body.classList.toggle('feel9',on); } };
 FEEL9.tick=()=>{ if(!FEEL9.on) return; const p=document.querySelector('#feel9 [data-f=play]'); if(p){ const want=clk.play?'pause':'play'; if(p.dataset.s!==want){ p.dataset.s=want; p.innerHTML=feelIco[want]+'<span>'+(clk.play?'Pause':'Play')+'</span>'; } } };
 { const _us=updateSky2; updateSky2=function(dt){ const r=_us.apply(this,arguments); FEEL9.sync(); FEEL9.tick(); AR9.tick&&AR9.tick(); return r; }; }
 
@@ -27882,7 +28043,7 @@ FEEL9.tick=()=>{ if(!FEEL9.on) return; const p=document.querySelector('#feel9 [d
   `<label class="t">Glasses steer the view <input type="checkbox" class="sw" id="tGlSteer"${GLS.steer?' checked':''}></label>`+
   `<label class="t">Reconnect glasses by themselves <input type="checkbox" class="sw" id="tGlAuto"${GLS.auto?' checked':''}></label>`+
   '<div class="arrow"><button id="glRe" class="act">Recentre the view</button></div>'+
-  `<label class="t">Big buttons you can press by feel <input type="checkbox" class="sw" id="tFeel9"${FEEL9.pref?' checked':''}></label>`+
+  `<label class="t">Edge controls <input type="checkbox" class="sw" id="tFeel9"${FEEL9.pref?' checked':''}></label>`+
   '<p class="arnote">They come on by themselves while glasses steer the view.</p>'+
   `<label class="t">Side-by-side 3D picture <input type="checkbox" class="sw" id="tSbs9"></label>`+
   `<label class="t">Also switch RayNeo glasses into 3D <input type="checkbox" class="sw" id="tSbsRay"${SBS9.rayneo?' checked':''}></label>`+
@@ -28360,7 +28521,7 @@ const HELP9=[
   ['Connect','Plug the glasses in by USB-C, then Settings > Glasses, headsets and 3D > Connect glasses. On Android, open Universe Head View and tap Lock view. Desktop browsers need WebHID.'],
   ['Steer with your head','Glasses steer the view: turn your head and the view turns. Dragging on the screen moves where straight ahead is.'],
   ['Recentre','Press Recentre the view in Settings, or the Recentre big button on the top row, to make where you look now straight ahead.'],
-  ['Buttons by feel','Big buttons you can press by feel: top row Sky, Solar, Recentre and Menu. Left and right sides Play and Close. Bottom row Zoom out, Pick and Zoom in. Pick takes whatever is under the crosshair in the middle.'],
+  ['Edge controls','Use Back, Pause or Play, and Forward to control time. Pinch to zoom and tap the object itself to select it.'],
   ['3D picture','Side-by-side 3D picture splits the view for each eye. Also switch RayNeo glasses into 3D does it on the glasses too. Names and popups inside the 3D picture keeps the labels in both eyes.'],
   ['Reconnect','Reconnect glasses by themselves picks the glasses up again when they are plugged back in.']]],
  ['xr','VR and AR headsets',[
@@ -29676,7 +29837,7 @@ function ovlFit(b,placed,W,H,cap){
   return best||{x:b.x,y:b.y,w:b.w,h:Math.max(60,Math.min(want,H))}; }
 function ovlRun(cap){
   const W=innerWidth, H=innerHeight, placed=[], done=new Set(); let short=false, nFit=0;
-  const dragEl=typeof mv!=='undefined'&&mv?mv.el:(OVL9.hold||tip.classList.contains('tdrag')||tip.classList.contains('mdrag')?tip:null);
+  const dragEl=window.edit23.el||(typeof mv!=='undefined'&&mv?mv.el:(OVL9.hold||tip.classList.contains('tdrag')||tip.classList.contains('mdrag')?tip:null));
   if(dragEl) OVL9[OVL_FIT.includes(dragEl.id)?'lastFit':'lastMove']=dragEl.id;
   const first=(list,id)=>{ const i=list.indexOf(id); return i>0?[id,...list.slice(0,i),...list.slice(i+1)]:list; };
   // the box you moved last comes first, so the boxes it was dropped on step aside; a window never pushes the controls
@@ -29910,7 +30071,7 @@ function catch19(n){
  dlg.className='catch22';dlg.style.cssText='background:#071222;border:1px solid #547185;border-radius:14px;padding:0;color:white;width:96vw;height:94dvh;max-width:96vw;max-height:94dvh;overflow:hidden';
  dlg.innerHTML='<div style="display:flex;align-items:center;justify-content:space-between;padding:5px 12px;height:48px;box-sizing:border-box"><b>Super Heavy · Flight '+n+'</b><button type="button" style="width:auto;color:white;background:#143552;padding:6px 12px;border:1px solid #669fc5;border-radius:7px">Close ×</button></div><iframe title="Starbase booster catch" style="display:block;border:0;width:100%;height:calc(100% - 48px)" allowfullscreen></iframe>';
  document.body.append(dlg);dlg.querySelector('button').onclick=()=>dlg.close();
- dlg.onclose=()=>dlg.remove();dlg.showModal();dlg.querySelector('iframe').src='./catch?flight='+n+'#'+n;
+ dlg.querySelector('iframe').addEventListener('load',catchUI23);dlg.onclose=()=>dlg.remove();dlg.showModal();dlg.querySelector('iframe').src='./catch?flight='+n+'#'+n;
 }
 function catalog(main){
  main.innerHTML='<small>Flight archive</small><h2>Watch a launch</h2><div class="line"><input type="search" aria-label="Search launches" placeholder="Mission, date, rocket, site or agency"><label><input type="checkbox"> Detailed timelines & tracks</label></div><div id="returns19" style="display:flex;gap:5px;flex-wrap:wrap;margin:8px 0"></div><p id="launchCount14"></p><div class="cards" id="launchResults14"></div>';
@@ -30790,13 +30951,14 @@ function start(L){
  }
  function clamp16(x,y){
  const r=tele.getBoundingClientRect();
- tele.style.left=Math.max(4,Math.min(innerWidth-r.width-4,x))+'px';
+ tele.style.left=Math.max(4,Math.min((document.body.classList.contains('head23')?field('.deck').getBoundingClientRect().left:innerWidth)-r.width-4,x))+'px';
  tele.style.top=Math.max(4,Math.min(innerHeight-r.height-4,y))+'px';
  }
  P.resize16=new ResizeObserver(()=>{if(tele.isConnected)clamp16(tele.offsetLeft,tele.offsetTop)});
+ try{const a=JSON.parse(v2Settings.getItem('flightPanel23'));if(a){tele.style.transformOrigin='0 0';tele.style.scale=a[2];clamp16(parseFloat(a[0]),parseFloat(a[1]))}}catch{}
  P.resize16.observe(tele);P.resize16.observe(panel);
  fold.onclick=()=>{const closed=tele.classList.toggle('fold16');fold.textContent=closed?'+':'−';fold.setAttribute('aria-expanded',String(!closed))};
- field('#home16').onclick=()=>{tele.removeAttribute('style');if(tele.classList.contains('fold16'))fold.click()};
+ field('#home16').onclick=()=>{try{v2Settings.removeItem('flightPanel23')}catch{}tele.removeAttribute('style');if(tele.classList.contains('fold16'))fold.click()};
  for(const id of ['#utc16','#size16']){
  const h=field(id);
  h.onpointerdown=e=>{
@@ -30844,7 +31006,9 @@ function suppress14(P){const M=flModels[P.L.id];if(M){M.root.visible=false;M.fir
 function seek(t){const P=play;P.tick16=performance.now();P.auto=true;clk.ms=P.L.t+t*1000;switchView(t>=65);P.tick18?.(performance.now(),true)}
 function before(){
  if(!play)return;const P=play;
- if(clk.ms>=P.L.t+P.end*1000){clk.ms=P.L.t+P.end*1000;clk.play=false}
+ if(P.speed16<0&&clk.ms<=P.L.t-12000){clk.ms=P.L.t-12000;clk.play=false;P.speed16=Math.abs(P.speed16)}
+ if(P.speed16<0&&P.auto&&P.space&&clk.ms<P.L.t+65000)switchView(false);
+ if(clk.ms>=P.L.t+P.end*1000&&!(P.speed16<0&&clk.play)){clk.ms=P.L.t+P.end*1000;clk.play=false}
  if(P.auto&&clk.ms>=P.L.t+65000)switchView(true);
 }
 function update(now){
@@ -30943,7 +31107,7 @@ function update(now){
  field('#prop14').textContent=P.burn.length?[...new Set(P.burn.map(b=>prop[b[1]][0]))].join(' + '):!P.burns.length&&!P.known?'Fuel unknown · example ascent':t<0?'Awaiting ignition':'No modeled burn';
  const ev=P.events.filter(e=>e[0]<=t).at(-1);
  field('#event14').textContent=done?(R?.first?'End of JPL track · '+new Date(clk.ms).toISOString().slice(0,10):P.known?'End of flight model · '+(L.fl.arrTxt||L.name):'Illustration complete · no trajectory data'):t<0?'Countdown · '+(P.auto?'Auto handoff at T+65 s':'Solar view'):ev?(ev[3]?'≈ ':'')+ev[1]:t<65?'Liftoff · automatic solar handoff at T+65 s':'Ascent';
- field('input[type=range]').value=t;field('select').value=String(P.speed16??RATES[clk.idx]);
+ field('input[type=range]').value=t;field('select').value=String(Math.abs(P.speed16??RATES[clk.idx]));
  field('[data-r=pause]').textContent=done?'Restart':clk.play?'Pause':'Play';
  field('[data-r=view]').textContent=P.space?'Back to pad':'Solar view';
 }
@@ -31554,7 +31718,7 @@ function guide20(){
  ['04   Fly a mission','Choose Watch a launch and search by mission, rocket, site or year. Open a flight and use the timeline or event controls to skip between stages. Drag to orbit the vehicle and scroll or pinch to change distance. Read the flight notes for estimated segments. Recording links and synchronization depend on the mission.'],
  ['05   Atlas and fiction','Explore searches by title, creator and place. Check each entry for its real counterpart and evidence. A fictional name can share a sightline with a catalogued star. Review tags flag uncertain associations. Try Journeys for a guided route or Gates for a dialing sequence.'],
  ['06   Weather and satellites','Choose your observing place, enable the desired weather or satellite layers and check their timestamps. Search storms by name or year. Online layers need a connection. Satellite positions are predictions from orbital elements.'],
- ['07   Phone and theater glasses','In Head View beta 5, tap Headset for display and tracking. Hold Headset to toggle the display separately. Tap Mic and say “Find Sirius”, “Repeat”, “Reading off” or “Mic off”. Tap to restore hidden controls after four seconds. Hold Mic to change maps. Say a star, series, or mission name. Try Star Trek, Next, Watch Apollo 11, Next event, 10 times speed, Exit flight, or Turn on constellation lines. Say Result two to choose from matches. Head View checks connected audio devices automatically. Shokz appears on the Mic button when detected by product name. Narration waits for a recognized Shokz output and pauses on disconnect. Reconnect, enable Mic again and say “Repeat” if needed. The app requests a matching headset microphone when available. Android speech services may choose another input. Embedded video and other media follow Samsung Media output. Keep your phone in landscape for a wide frame. Face forward and allow USB access. Double-tap the map to freeze or resume steering. Recenter sets forward again. If the arrow points down, the object may be below your horizon. Voice search sends a single request to your device or browser speech service, which may process audio online. Typing always works.']
+ ['07   Phone and theater glasses','In Head View beta 6, tap Lock for display and tracking. Hold Lock to toggle the display separately. Tap Mic and say “Find Sirius”, “Repeat”, “Reading off” or “Mic off”. Tap to restore hidden controls after four seconds. Hold Mic to change maps. Hold a movable panel for three seconds until highlighted, drag to move, pinch to scale, then double tap to secure. While Mic is on only the microphone toggle stays visible. Say Backward, Pause or Forward to control time. Say a star, series, or mission name. Try Star Trek, Next, Watch Apollo 11, Next event, 10 times speed, Exit flight, or Turn on constellation lines. Say Result two to choose from matches. Head View checks connected audio devices automatically. Shokz appears on the Mic button when detected by product name. Narration waits for a recognized Shokz output and pauses on disconnect. Reconnect, enable Mic again and say “Repeat” if needed. The app requests a matching headset microphone when available. Android speech services may choose another input. Embedded video and other media follow Samsung Media output. Keep your phone in landscape for a wide frame. Face forward and allow USB access. Double-tap the map to freeze or resume steering. Recenter sets forward again. If the arrow points down, the object may be below your horizon. Voice search sends a single request to your device or browser speech service, which may process audio online. Typing always works.']
  ];
  for(const [name,text] of topics)hero.insertAdjacentHTML('beforeend','<details'+(name===topics[0][0]?' open':'')+'><summary>'+H(name)+'</summary><p>'+H(text)+'</p></details>');
  for(const section of document.querySelectorAll('#help9 section')){

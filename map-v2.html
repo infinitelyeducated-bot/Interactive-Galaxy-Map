@@ -21281,6 +21281,7 @@ const nav20=(()=>{
    mic.setAttribute('aria-pressed','false');const box=input;mic=input=rec=null;
    if(!box.isConnected)return;
    if(!text){toast('No voice result. Check microphone access or type your search.');return}
+   if(box.id==='findIn'&&voiceView25(text.toLowerCase().trim().replace(/[.?!]+$/,'')))return;
    box.value=text.trim().replace(/[.?!]$/,'');box.dispatchEvent(new Event('input',{bubbles:true}));
  };
  function attach(box){
@@ -25803,6 +25804,66 @@ function center24(k=1){
    setMode('sky');selected=o;center24(k)
  }else if(k!==1)dolly(k);
 }
+function voiceView25(s){
+ const swap=/^(?:switch|swap|toggle|change|next) (?:the )?views?$/.test(s);
+ const name=s.replace(/^(?:switch(?: over| view)? to|change(?: view)? to|go to|take me to|show me|show|open|enter) (?:the )?/,'').replace(/ (?:mode|view)$/,'');
+ const sky=['sky','night sky','starfield','star field'].includes(name),solar=['solar','solar system','space'].includes(name),ground=['ground','ground map','ground level','launch pad','pad'].includes(name);
+ if(!swap&&!sky&&!solar&&!ground)return false;
+ document.querySelector('dialog.catch22[open]')?.close();
+ if(galOpen)setGallery(false);
+ findClose();panel.classList.remove('open');menuBtn.setAttribute('aria-expanded','false');
+ if(Range14.active){
+  Range14.view25(swap?!Range14.active.space:solar);
+  return true
+ }
+ const toSolar=swap?state.mode==='sky':solar;
+ if(toSolar)setMode('solar');
+ else if(ground){
+   skyHere();if(DIR9.glassesOn()&&GL9.ready()){GL9.recentre();GLS.applied=GLS.base=null}
+   $('#map9Down').click()
+ }else{
+   setMode('sky');
+   if(state.pitch<-.55&&MAP9.on){slew=null;state.pitch=.45;state.vp=0;if(DIR9.glassesOn()&&GL9.ready()){GL9.recentre();GLS.applied=GLS.base=null}}
+ }
+ return true
+}
+function voiceIndex25(){
+ const launch=document.createElement('button'),dialog=document.createElement('dialog'),style=document.createElement('style');
+ launch.id='voiceHelp25';launch.type='button';launch.textContent='Voice commands  ›';launch.setAttribute('aria-haspopup','dialog');
+ panel.appendChild(launch);
+ dialog.id='voiceList25';dialog.setAttribute('aria-labelledby','voiceTitle25');
+ style.textContent='#panel #voiceHelp25{order:9999;width:100%;min-height:42px;flex:none;font-size:16px;color:#92f6e7;border:1px solid #427b86;background:#102d40;margin:8px 0}#voiceList25{color:#ecf7ff;width:min(610px,94vw);max-width:96vw;height:min(740px,92dvh);max-height:96dvh;padding:0;border:1px solid #42778d;border-radius:18px;background:radial-gradient(ellipse at top right,#193e57,transparent 50%),#071424;font:15px/1.45 system-ui;overflow:hidden}#voiceList25[open]{display:flex;flex-direction:column}#voiceList25::backdrop{background:#000b}#voiceList25 header{padding:12px 16px;border-bottom:1px solid #274255;display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px}#voiceList25 h2{font-size:21px;margin:0}#voiceList25 input{grid-column:1/-1;min-width:0;color:white;background:#04111f;border:1px solid #508099;border-radius:9px;font:16px system-ui;padding:9px}#voiceList25 button{padding:6px 12px;color:#afffee;background:#17374a;border-radius:9px;border:1px solid #457083;font-size:15px}#voiceList25 article{overflow:auto;padding:0 16px 18px;overscroll-behavior:contain;touch-action:pan-y}#voiceList25 h3{color:#ffc981;font:600 16px system-ui;margin:16px 0 4px}#voiceList25 p{margin:0;padding:8px 0;border-bottom:1px solid #20384d;overflow-wrap:anywhere}#voiceList25 b{display:block;color:#93ebe4;font-size:16px}';
+ document.head.append(style);
+ dialog.innerHTML='<header><h2 id="voiceTitle25">Voice commands</h2><button type="button" autofocus>Close</button><input type="search" aria-label="Search voice commands" placeholder="Search commands or settings"></header><article></article>';
+ document.body.append(dialog);
+ const input=dialog.querySelector('input'),list=dialog.querySelector('article');
+ const groups=[
+ ['Views',['Switch views','Toggle between Sky and Solar System or between launch and solar cameras. Also “change view”, “swap views”, “next view” or “toggle view”.'],['Switch to sky view','Sky, night sky, star field or starfield. During a launch this selects the ground camera.'],['Switch to solar system view','Solar, solar view, solar system or space view.'],['Switch to ground view','Look down at the local ground map. During a launch, return to the pad camera without restarting. Also “ground map” or “launch pad”.'],['Map two · Explorer','Switch between Map V2 and Explorer. This reloads the map.']],
+ ['Find and navigate',['Sirius · ISS · JWST · Mars','Say a name or use Find, Show me, Select, Search for, Go to, Locate, Take me to, Open or Tell me about followed by a target.'],['Star Trek · Stargate · Babylon five','Say a tracked series or work to visit its mapped locations.'],['Next · Previous','Move between matches. Also “next result” and “previous result”.'],['Result one · Number two · Option three','Choose a numbered match. Use one through five.'],['Observe from London','Search for a city. Also “city” or “location” followed by a place.'],['Hurricane Katrina','Find a weather record by saying hurricane, storm or typhoon followed by a name.']],
+ ['Camera and reading',['Zoom in · Zoom out','Center the chosen object and change distance. Add a factor, for example “zoom in two times”.'],['Center · Center target','Center the selection. Also “center it”, “center selection” or “center selected object”.'],['Reset view','Reset the map camera.'],['Read · Repeat','Hear the last description again. Also “read again”, “read that”, “describe” or “tell me more”.'],['Reading on · Reading off','Enable or mute automatic descriptions.'],['Close','Dismiss the object popup and search results.']],
+ ['Headset and microphone',['Lock view · Unlock view','Enable or disable headset steering. Also “lock headset” and “unlock headset”.'],['Freeze · Resume','Hold or resume head steering. Resume also plays time when steering is not frozen.'],['Recenter','Set your current head direction as forward.'],['Mic off · Microphone off','Return to touch controls. Tap Mic to start listening again.']],
+ ['Time and flight',['Pause · Play','Also “pause time” or “resume time”.'],['Backward · Forward','Run time in either direction. Also “back”, “backwards”, “reverse”, “rewind”, “go backward”, “go forward”, “forwards”, “time backward” or “time forward”.'],['Watch Apollo 11','Say a mission name. Also use Play, Animate, Launch, Simulate, Fly or Start with a mission.'],['Next event · Next stage','Skip to the next milestone.'],['Pause flight · Resume flight','Pause or resume the animation.'],['10 times speed · Speed 5','Use a supported simulation rate.'],['Replay · Back to pad','Restart the launch or return to the countdown from solar chase.'],['Exit flight · Stop flight','Leave playback. Also “end simulation”. Say “launches” to open the archive, then turn Mic off to browse.'],['Booster catch flight five','Super Heavy catches support flights 5, 7 and 8. During replay say “launch”, “stage”, “return”, “catch”, “replay” or “next event”.']],
+ ['Settings',['Turn on constellation lines','Say “turn on”, “turn off”, “enable”, “disable”, “show”, “hide” or “toggle” with a switch name. You can also say the name followed by “on” or “off”.']]
+ ];
+ function render(){
+  const q=fNorm(input.value.trim()),all=groups.concat([['Available switches',...options22().map(o=>[o.title,o.keys.slice(2).join(' · ')])]]);
+  list.replaceChildren();
+  for(const [title,...items] of all){
+   const found=items.filter(pair=>fNorm(title+' '+pair.join(' ')).includes(q));if(!found.length)continue;
+   const h=document.createElement('h3');h.textContent=title;list.append(h);
+   for(const [words,help] of found){const p=document.createElement('p'),b=document.createElement('b');b.textContent=words;p.append(b,document.createTextNode(help));list.append(p)}
+  }
+  if(!list.childElementCount)list.textContent='No matches. Try “view”, “flight” or “zoom”.';list.scrollTop=0
+ }
+ launch.onclick=()=>{input.value='';render();dialog.showModal()};
+ input.oninput=render;dialog.querySelector('button').onclick=()=>dialog.close();
+ dialog.addEventListener('keydown',e=>e.stopPropagation());dialog.addEventListener('wheel',e=>e.stopPropagation());
+ const note=document.createElement('p');note.textContent='In the Android Head View app, tap Mic and speak one command at a time. Say “Mic off” to return here. The browser microphone handles searches and view changes.';list.before(note);note.style.cssText='margin:7px 16px;color:#c0d6e6;font-size:14px';
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',voiceIndex25,{once:true});else setTimeout(voiceIndex25,0);
+
+
+
 function commandZoom24(text){
  const s=text.toLowerCase().replace(/[.!?]+$/,'').trim();
  if(/^(center|centre|center it|centre it|center target|center on target|center selection|center on selection|center selected object)$/.test(s)){center24();return true}
@@ -25900,7 +25961,7 @@ if(/UniverseHeadView\/[56]\b/.test(navigator.userAgent)){
  window.hands21={time:time23,playing:playing23,voiceOnly:only23,
    announce:text=>{if(enabled)pending=text},
 
-   idle:on=>{if(on&&window.edit23.active)return;document.body.classList.toggle('idle21',on);const c=document.querySelector('.catch22 iframe')?.contentDocument;if(c)for(const n of c.querySelectorAll('section,footer'))n.style.visibility=on||document.body.classList.contains('mic23')?'hidden':'';if(!on){idleWake();document.body.classList.remove('clear20')}},
+   idle:on=>{if(on&&(window.edit23.active||document.querySelector('#voiceList25[open]')))return;document.body.classList.toggle('idle21',on);const c=document.querySelector('.catch22 iframe')?.contentDocument;if(c)for(const n of c.querySelectorAll('section,footer'))n.style.visibility=on||document.body.classList.contains('mic23')?'hidden':'';if(!on){idleWake();document.body.classList.remove('clear20')}},
    read:()=>{
      if(selected!==prior||forced){
        prior=selected;forced=false;
@@ -25915,8 +25976,8 @@ if(/UniverseHeadView\/[56]\b/.test(navigator.userAgent)){
      if(/^(read|repeat|read again|read that|describe|tell me more)$/.test(s)){pending=latest||'Select an object first.';return}
      if(s==='reading off'){enabled=false;pending='';return}
      if(s==='reading on'){enabled=true;forced=true;return}
-     if(/^(sky|sky view|solar|solar view|solar system)$/.test(s)){setMode(s.startsWith('sky')?'sky':'solar');return}
-     if(s==='close'){hideTip();findClose();return}
+     if(voiceView25(s))return;
+     if(s==='close'){document.querySelector('dialog.catch22[open]')?.close();hideTip();findClose();return}
      if(s==='reset view'){$('#reset').click();return}
      const norm22=t=>fNorm(t).replace(/[^a-z0-9]+/g,' ').trim();
      const say=t=>{prior=selected;forced=false;pending=t};
@@ -28621,7 +28682,7 @@ const HELP9=[
   const b=document.createElement('button'); b.id='help9b'; b.className='act'; b.textContent='Instructions for use';
   b.addEventListener('click',()=>{ sel.value=coarse?(SKY2.phone&&SKY2.phone.phone.on?'point':'touch'):'pc'; sel.dispatchEvent(new Event('change')); box.classList.add('on');
     if(innerWidth<=700||coarse){ const p=$('#panel'); if(p) p.classList.remove('open'); } });
-  const p=$('#panel'), keep=()=>{ if(p&&p.lastElementChild!==b) p.appendChild(b); };
+  const p=$('#panel'), keep=()=>{ if(!p)return; const v=document.getElementById('voiceHelp25');if(v&&v.parentNode===p){if(p.lastElementChild!==v)p.appendChild(v);if(v.previousElementSibling!==b)p.insertBefore(b,v)}else if(p.lastElementChild!==b)p.appendChild(b); };
   keep(); setTimeout(keep,0); if(p) new MutationObserver(keep).observe(p,{childList:true}); }
 SKY2.help9={HELP9};
 
@@ -31163,7 +31224,7 @@ function afterModels(){
  suppress14(play);
  for(const q of [...lFlash,...lAsc,...lPath,lHeads,gFlash])q.visible=false;
 }
-return {zoom24:k=>{view16().look.identity();zoom16(k)},catalog,catch19,start,update,before,draw,end,afterModels,get active(){return play}};
+return {view25:space=>{if(play){play.auto=false;switchView(space)}},zoom24:k=>{view16().look.identity();zoom16(k)},catalog,catch19,start,update,before,draw,end,afterModels,get active(){return play}};
 })();
 
 
@@ -31756,7 +31817,7 @@ function guide20(){
  ['04   Fly a mission','Choose Watch a launch and search by mission, rocket, site or year. Open a flight and use the timeline or event controls to skip between stages. Drag to orbit the vehicle and scroll or pinch to change distance. Read the flight notes for estimated segments. Recording links and synchronization depend on the mission.'],
  ['05   Atlas and fiction','Explore searches by title, creator and place. Check each entry for its real counterpart and evidence. A fictional name can share a sightline with a catalogued star. Review tags flag uncertain associations. Try Journeys for a guided route or Gates for a dialing sequence.'],
  ['06   Weather and satellites','Choose your observing place, enable the desired weather or satellite layers and check their timestamps. Search storms by name or year. Online layers need a connection. Satellite positions are predictions from orbital elements.'],
- ['07   Phone and theater glasses','In Head View beta 6, tap Lock for display and tracking. Hold Lock to toggle the display separately. Tap Mic and say “Find Sirius”, “Repeat”, “Reading off” or “Mic off”. Tap to restore hidden controls after four seconds. Hold Mic to change maps. Hold a movable panel for three seconds until highlighted, drag to move, pinch to scale, then double tap to secure. While Mic is on only the microphone toggle stays visible. Say Backward, Pause or Forward to control time. Say Zoom in, Zoom out or Center to return to the selected target. Say a star, series, or mission name. Try Star Trek, Next, Watch Apollo 11, Next event, 10 times speed, Exit flight, or Turn on constellation lines. Say Result two to choose from matches. Head View checks connected audio devices automatically. Shokz appears on the Mic button when detected by product name. Narration waits for a recognized Shokz output and pauses on disconnect. Reconnect, enable Mic again and say “Repeat” if needed. The app requests a matching headset microphone when available. Android speech services may choose another input. Embedded video and other media follow Samsung Media output. Keep your phone in landscape for a wide frame. Face forward and allow USB access. Double-tap the map to freeze or resume steering. Recenter sets forward again. If the arrow points down, the object may be below your horizon. Voice search sends a single request to your device or browser speech service, which may process audio online. Typing always works.']
+ ['07   Phone and theater glasses','In Head View beta 6, tap Lock for display and tracking. Hold Lock to toggle the display separately. Tap Mic and say “Find Sirius”, “Repeat”, “Reading off” or “Mic off”. Tap to restore hidden controls after four seconds. Hold Mic to change maps. Hold a movable panel for three seconds until highlighted, drag to move, pinch to scale, then double tap to secure. While Mic is on only the microphone toggle stays visible. Open Voice commands at the bottom of Settings for the complete list. Say Switch views, Sky view, Solar system view or Ground view. Say Backward, Pause or Forward to control time. Say Zoom in, Zoom out or Center to return to the selected target. Say a star, series, or mission name. Try Star Trek, Next, Watch Apollo 11, Next event, 10 times speed, Exit flight, or Turn on constellation lines. Say Result two to choose from matches. Head View checks connected audio devices automatically. Shokz appears on the Mic button when detected by product name. Narration waits for a recognized Shokz output and pauses on disconnect. Reconnect, enable Mic again and say “Repeat” if needed. The app requests a matching headset microphone when available. Android speech services may choose another input. Embedded video and other media follow Samsung Media output. Keep your phone in landscape for a wide frame. Face forward and allow USB access. Double-tap the map to freeze or resume steering. Recenter sets forward again. If the arrow points down, the object may be below your horizon. Voice search sends a single request to your device or browser speech service, which may process audio online. Typing always works.']
  ];
  for(const [name,text] of topics)hero.insertAdjacentHTML('beforeend','<details'+(name===topics[0][0]?' open':'')+'><summary>'+H(name)+'</summary><p>'+H(text)+'</p></details>');
  for(const section of document.querySelectorAll('#help9 section')){

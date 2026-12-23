@@ -21363,6 +21363,7 @@ window.MapProjection19=(()=>{
        doc.body.replaceChildren(surface);
        context=surface.getContext('2d',{alpha:false,desynchronized:true});
      }
+     window.mapFocus8?.render(surface);
      if(surface.width!==source.width||surface.height!==source.height){
        surface.width=source.width;surface.height=source.height;
      }
@@ -26005,6 +26006,52 @@ function change27(swap,sky,solar,ground){
  }
  return true
 }
+function installFocus8(){
+ const box=document.createElement('section');
+ box.style.cssText='order:9998;padding:10px 8px;background:#102539;border:1px solid #365978;border-radius:12px;margin:6px 0;color:#e0f5ff;font:15px/1.45 system-ui';
+ box.innerHTML='<label for="optical8">Optical focus <output id="amount8"></output></label><input style="width:100%;accent-color:#73efda" id="optical8" type="range" min="-100" max="100" step="5" value="0"><div style="display:flex;justify-content:space-between;align-items:center">Blur<button type="button" id="neutral8">Focus off</button>Sharpen</div><small>Map only · Alt+0 resets. Visual aid only. Keep using prescribed lenses.</small>';
+ panel.appendChild(box);
+ const slider=box.querySelector('input'),key=(typeof v2Settings==='undefined'?'':'map-v2:')+'ue-focus8';
+ let level=0;
+ function render(canvas){
+  if(!canvas||canvas.dataset.focus8===String(level))return;
+  const doc=canvas.ownerDocument;
+  if(level>0){
+   let kernel=doc.getElementById('kernel8');
+   if(!kernel){
+    const holder=doc.createElement('div');
+    holder.innerHTML='<svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true"><filter id="sharp8" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%"><feConvolveMatrix id="kernel8" order="3" divisor="1" edgeMode="duplicate" preserveAlpha="true"/></filter></svg>';
+    doc.body.appendChild(holder);kernel=doc.getElementById('kernel8')
+   }
+   const k=level*.0012;
+   kernel.setAttribute('kernelMatrix',[0,-k,0,-k,1+4*k,-k,0,-k,0].join(' '))
+  }
+  canvas.style.filter=level>0?'url(#sharp8)':level<0?'blur('+(-level*.018)+'px)':'none';
+  canvas.dataset.focus8=level
+ }
+ function set(v){
+  slider.value=String(Number(v)||0);level=+slider.value;
+  box.querySelector('output').textContent=level>0?'+'+level:level||'Off';
+  render(document.getElementById('c'));
+  try{localStorage.setItem(key,String(level))}catch{}
+ }
+ slider.oninput=()=>set(slider.value);slider.onchange=slider.oninput;
+ box.querySelector('button').onclick=()=>set(0);
+ window.addEventListener('keydown',e=>{if(e.altKey&&e.code==='Digit0'){e.preventDefault();set(0)}},true);
+ let saved=0;try{saved=localStorage.getItem(key)}catch{}set(saved);
+ window.mapFocus8={render,command(s,say){
+  const m=s.match(/^(?:set )?(?:optical )?focus(?: to)? (minus |negative |plus |[-+])?(\d{1,3})(?: percent)?$/);
+  if(m)set((/minus|negative|-/.test(m[1])?-1:1)*Number(m[2]));
+  else if(/^(turn off view filter|focus off|reset focus|bypass focus)$/.test(s))set(0);
+  else if(/^(sharpen|sharper|increase focus)$/.test(s))set(level+10);
+  else if(/^(blur|softer|decrease focus)$/.test(s))set(level-10);
+  else return false;
+  say('Focus '+(level||'off'));return true
+ }}
+}
+installFocus8();
+
+
 function voiceIndex25(){
  const launch=document.createElement('button'),dialog=document.createElement('dialog'),style=document.createElement('style');
  launch.id='voiceHelp25';launch.type='button';launch.textContent='Voice commands  ›';launch.setAttribute('aria-haspopup','dialog');
@@ -26016,7 +26063,7 @@ function voiceIndex25(){
  document.body.append(dialog);
  const input=dialog.querySelector('input'),list=dialog.querySelector('article');
  const groups=[
- ['Navigation and controls',['Take me back','Return to the previous target or camera view. Backward changes time instead.'],['Reset','Restore this map’s default settings and startup view. Keeps saved pins and custom photos. Reset view only resets the camera.'],['Where is the Moon','Show the requested object and its direction, even below the horizon. Say Where is it to hear the altitude of a selection.'],['Pan left · Look up','Also right, down, turn or tilt. Reset camera restores the launch camera.'],['Press [button name]','Use the displayed name. Say Expand or Collapse followed by a section. Permission prompts and private actions require touch.'],['Set [setting] to [value]','Set a slider, date, field or list selection. Say Now for the current time.'],['Open settings · Close settings','Read section names. Say List commands for help.']],['Views',['Switch views','Toggle between Sky and Solar System or between launch and solar cameras. Also “change view”, “swap views”, “next view” or “toggle view”.'],['Switch to sky view','Sky, night sky, star field or starfield. During a launch this selects the ground camera.'],['Switch to solar system view','Solar, solar view, solar system or space view.'],['Switch to ground view','Look down at the local ground map. During a launch, return to the pad camera without restarting. Also “ground map” or “launch pad”.'],['Map two · Explorer','Switch between Map V2 and Explorer. This reloads the map.']],
+ ['Focus and orientation',['Portrait · Landscape','In Head View beta 8 say Switch to portrait or Switch to landscape to rotate the phone controls.'],['Sharpen · Blur','Move focus ten points. Say Focus 40 or Focus minus 20.'],['Focus off','Bypass the map filter. Keyboard shortcut Alt+0.'],['Optical focus','A visual aid only. This does not replace an eye exam or corrective lenses.']],['Navigation and controls',['Take me back','Return to the previous target or camera view. Backward changes time instead.'],['Reset','Restore this map’s default settings and startup view. Keeps saved pins and custom photos. Reset view only resets the camera.'],['Where is the Moon','Show the requested object and its direction, even below the horizon. Say Where is it to hear the altitude of a selection.'],['Pan left · Look up','Also right, down, turn or tilt. Reset camera restores the launch camera.'],['Press [button name]','Use the displayed name. Say Expand or Collapse followed by a section. Permission prompts and private actions require touch.'],['Set [setting] to [value]','Set a slider, date, field or list selection. Say Now for the current time.'],['Open settings · Close settings','Read section names. Say List commands for help.']],['Views',['Switch views','Toggle between Sky and Solar System or between launch and solar cameras. Also “change view”, “swap views”, “next view” or “toggle view”.'],['Switch to sky view','Sky, night sky, star field or starfield. During a launch this selects the ground camera.'],['Switch to solar system view','Solar, solar view, solar system or space view.'],['Switch to ground view','Look down at the local ground map. During a launch, return to the pad camera without restarting. Also “ground map” or “launch pad”.'],['Map two · Explorer','Switch between Map V2 and Explorer. This reloads the map.']],
  ['Find and navigate',['Sirius · ISS · JWST · Mars','Say a name or use Find, Show me, Select, Search for, Go to, Locate, Take me to, Open or Tell me about followed by a target.'],['Star Trek · Stargate · Babylon five','Say a tracked series or work to visit its mapped locations.'],['Next · Previous','Move between matches. Also “next result” and “previous result”.'],['Result one · Number two · Option three','Choose a numbered match. Use one through five.'],['Observe from London','Search for a city. Also “city” or “location” followed by a place.'],['Hurricane Katrina','Find a weather record by saying hurricane, storm or typhoon followed by a name.']],
  ['Camera and reading',['Zoom in · Zoom out','Center the chosen object and change distance. Add a factor, for example “zoom in two times”.'],['Center · Center target','Center the selection. Also “center it”, “center selection” or “center selected object”.'],['Reset view','Reset the map camera.'],['Read · Repeat','Hear the last description again. Also “read again”, “read that”, “describe” or “tell me more”.'],['Reading on · Reading off','Enable or mute automatic descriptions.'],['Close','Dismiss the object popup and search results.']],
  ['Headset and microphone',['Lock view · Unlock view','Enable or disable headset steering. Also “lock headset” and “unlock headset”.'],['Freeze · Resume','Hold or resume head steering. Resume also plays time when steering is not frozen.'],['Recenter','Set your current head direction as forward.'],['Mic off · Microphone off','Return to touch controls. Tap Mic to start listening again.']],
@@ -26043,7 +26090,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 
 
 function resetOptions27(){
- const keys=['ue-tex','ue-objsize-v1','ue-orbits-v1','ue-layout-v1','ue-obs','ue-dim','ue-feat','ue-idle','ue-picknames','ue-pinch','ue-holdlock','ue-grabscroll','ue-winscroll','ue-textsize','ue-tipbg','ue-tipclear','ue-sga','ue-sgalit','ue-phoneroll','ue-nightyear','ue-lfollow','ue-map9','ue-edgesnap','ue-sgdial','ue-sggate','ue-wx9','flightPanel23'];
+ const keys=['ue-focus8','ue-tex','ue-objsize-v1','ue-orbits-v1','ue-layout-v1','ue-obs','ue-dim','ue-feat','ue-idle','ue-picknames','ue-pinch','ue-holdlock','ue-grabscroll','ue-winscroll','ue-textsize','ue-tipbg','ue-tipclear','ue-sga','ue-sgalit','ue-phoneroll','ue-nightyear','ue-lfollow','ue-map9','ue-edgesnap','ue-sgdial','ue-sggate','ue-wx9','flightPanel23'];
  try{
   const prefix=typeof v2Settings==='undefined'?'':'map-v2:';
   for(const k of Object.keys(localStorage))if(k.startsWith(prefix+'ue-ar9-')||k.startsWith(prefix)&&keys.includes(k.slice(prefix.length)))localStorage.removeItem(k)
@@ -26062,6 +26109,7 @@ function controls27(){
  })
 }
 function run27(s,say){
+ if(window.mapFocus8?.command(s,say))return true;
  if(s==='take me back'||s==='previous view'||s==='last target'){if(!nav27.back())say('No previous view yet.');return true}
  if(s==='reset'||s==='factory reset'){resetOptions27();return true}
  if(/^(where is it|where is that|target position)$/.test(s)){

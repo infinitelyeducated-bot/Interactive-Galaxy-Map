@@ -25249,8 +25249,77 @@ for(const a of Object.values(ficAnchById)) ficAnch.push(a);
 function ficLabelText(a){ const n=a.places.length; if(a.f==='sf'&&n>2) return a.obj+': '+n+' sci-fi places'; if(n===1) return a.places[0].n; if(n===2) return a.places[0].n+', '+a.places[1].n; return a.obj+': '+n+' '+FIC[a.f].name+' places'; }
 ficAnch.forEach(a=>{ a.name=ficLabelText(a); a.label=mkLabel(labels,a.name,'fic '+a.f,a,9,-7,1.75,false); a.label.w=a.label.el.offsetWidth; a.label.h=a.label.el.offsetHeight; });
 labels.sort((a,b)=>b.pri-a.pri);
+const scope26=new Map(),original26=new Map(ficAnch.map(a=>[a,a.places]));
+const norm26=t=>fNorm(t).replace(/[^a-z0-9]+/g,' ').trim();
+const pinned26=new Map();
+function pinWork26(p,group){
+ const title=ficSfWork(p).t;
+ if(!pinned26.has(title)){
+  const row=document.createElement('label'),box=document.createElement('input');row.className='t';box.type='checkbox';box.className='sw';row.append(document.createTextNode(title+' '),box);
+  const ref=$('#tFic_sf')?.closest('label');if(ref)ref.after(row);
+  const data={box,group,p};pinned26.set(title,data);
+  box.onchange=()=>{
+   const active=[...pinned26.values()].find(x=>x.box.checked);
+   if(active)selectWork26(active.p,active.group);
+   else ficSet('sf',false)
+  }
+ }
+ pinned26.get(title).box.checked=true;
+ return [...pinned26.values()].filter(x=>x.box.checked).flatMap(x=>x.group);
+}
+function selectWork26(p,group){
+ if(!p)return;
+ const k=p.f,code=p.ser?.[0];
+ const focus=group||FP.filter(x=>x.f===k&&(code?x.ser.includes(code):x===p));
+ const allowed=new Set((k===SFK?pinWork26(p,focus):focus).filter(x=>x.f===k));
+ scope26.set(k,allowed);
+ for(const a of ficAnch){
+  if(a.f!==k)continue;
+  const places=original26.get(a).filter(x=>allowed.has(x));
+  a.places=places.length?places:original26.get(a);
+  const label=ficLabelText(a);
+  if(a.name!==label){
+   a.name=label;a.label.el.textContent=label;a.label.w=a.label.el.offsetWidth;a.label.h=a.label.el.offsetHeight;
+  }
+  if(!places.length){a.label.shown=false;a.label.el.classList.add('off')}
+ }
+ if(k===SFK)ficOnly=null;
+ if(!state['fic_'+k])ficSet(k,true);
+ if(selected?.kind==='fic'&&selected.f===k&&!ficOn(selected)){selected=null;hideTip()}
+ tipObj=null;
+}
+function searchWork26(q){
+ const key=norm26(q);if(!key)return null;
+ const names=work22();
+ if(names.has(key)&&!bodies.some(b=>norm26(b.name)===key)&&!stars.some(b=>norm26(b.name)===key))return {items:names.get(key),tail:''};
+ if(key.length>=4){
+  let best='';
+  for(const n of names.keys())if(n.length>=4&&n.length>best.length&&key.startsWith(n+' '))best=n;
+  if(best)return {items:names.get(best),tail:key.slice(best.length+1)};
+ }
+ return null
+}
+function results26(q){
+ const search=searchWork26(q), key=norm26(q);
+ if(!key)return null;
+ let places;
+ if(search){
+   const words=search.tail.split(' ').filter(Boolean);
+   places=[...new Set(search.items)].filter(p=>words.every(w=>norm26(p.n+' '+(p.anchor?.obj||'')).includes(w)));
+ }else{
+   places=FP.filter(p=>norm26(p.n)===key||norm26(p.n.split(/[,(]/)[0])===key);
+   if(!places.length&&key.length>=4)places=FP.filter(p=>norm26(p.n).startsWith(key+' '));
+   if(!places.length||cons.some(o=>norm26(o.name)===key)||dsos.some(o=>norm26(o.name)===key)||launches.some(l=>norm26(l.name)===key)||bodies.some(o=>norm26(o.name)===key)||stars.some(o=>norm26(o.name)===key))return null
+ }
+ const matches=places.sort((a,b)=>Number(!!b.anchor)-Number(!!a.anchor)||a.n.localeCompare(b.n));
+ return matches.map(p=>{
+  const title=p.f===SFK?ficSfWork(p).t:FIC[p.f].name;
+  return {t:p.n,s:title+' · '+(p.anchor?.obj||'No confirmed sky position'),go:()=>ficOpenPlace(p,search?.items)}
+ });
+}
+
 let ficOnly=null;
-const ficOn=a=>state['fic_'+a.f]&&(!ficOnly||ficOnly(a));
+const ficOn=a=>state['fic_'+a.f]&&(!scope26.has(a.f)||a.places.some(p=>scope26.get(a.f).has(p)))&&(!ficOnly||ficOnly(a));
 LBL2.fic=a=>ficOn(a)&&(a.body?state.planets!==false:true)&&(state.fov<80||a===hover||a===selected);
 function ficFrame(){
   if(state.mode!=='sky') return;
@@ -25267,9 +25336,9 @@ function ficSfOrder(a){ const w=ficOnly&&fSer; return a.places.slice().sort((x,y
 function ficSfWho(p){ const W=ficSfWork(p), c=SFCANON[p.cn]||['',''];
   return `<p class="note"><b>${esc(W.t)}</b>${W.y?' ('+W.y+')':''}${W.c?', '+esc(W.c):''} · ${esc(SFMED[W.m]||W.m||'')}${c[0]&&p.cn!=='canon'?` · <span class="fbadge fx sfcn ${p.cn}">${esc(c[0])}</span>`:''}${p.fw?' <span class="fbadge fx sfcn fanw">Fan wiki source</span>':''}${p.cnn?' '+esc(p.cnn):''}</p>`+
     (p.alt?p.alt.map(x=>`<p class="note">Other candidate: ${esc(x.o||'')}${x.why?'. '+esc(x.why):''}</p>`).join(''):'')+(p.unv?`<p class="note" style="color:#ffd27a">Not checked against a reference page: ${esc(p.unv)}</p>`:''); }
-TIP2.fic=(a,row)=>{ const F=FIC[a.f], t0=a.places[0].tie;
-  return `<h2>${esc(a.obj)}</h2><div class="sub"><span class="fbadge ${a.f}">${esc(F.name)}</span><span class="fbadge fx">Fiction</span></div>`+
-    `<p>The real ${a.body?'body':'object'} here is real. The ${a.places.length===1?'place':'places'} below ${a.places.length===1?'comes':'come'} from ${esc(F.name)}, not from astronomy.</p>`+
+TIP2.fic=(a,row)=>{ const titles=a.f==='sf'&&scope26.has('sf')?[...new Set(a.places.map(p=>ficSfWork(p).t))]:[];const F=titles.length?{...FIC[a.f],name:titles.join(', ')}:FIC[a.f], t0=a.places[0].tie;
+  return `<h2>${esc(a.obj)}</h2><div class="sub"><span class="fbadge ${a.f}">${esc(F.name)}</span> <span class="fbadge fx">Fiction</span></div>`+
+    `<p>This ${a.body?'body':'object'} marks the sky position of ${a.places.length===1?'a fictional location':'fictional locations'} in ${esc(F.name)}.</p>`+
     `<dl>${a.d?row('Real distance',fmtDist(a.d)):''}${a.ra!=null?row('RA',fmtRA(a.ra))+row('Dec',fmtDec(a.dec)):''}</dl>`+
     (a.f==='sf'?ficSfOrder(a):a.places).slice(0,a.f==='sf'?8:1e9).map(p=>`<h3>${esc(p.n)} <span class="note">${esc(kindWord[p.k]||p.k)}</span></h3><p>${esc(p.sum)}</p>`+
       `<p class="note">Tied to ${esc(p.tie.o)}: ${esc(basisWord(p.tie.b)||'link stated by the source')}.${p.tie.h?' '+esc(p.tie.h):''}${p.tie.note?' '+esc(p.tie.note):''}</p>`+
@@ -25281,6 +25350,7 @@ function ficFocus(a){ if(!a) return; G.stopWatch&&G.stopWatch(); skyHere(); if(!
 FOCUS2.fic=ficFocus;
 /* ---------- the switches: settings and the gallery stay in step ---------- */
 function ficSet(k,on){ state['fic_'+k]=!!on; const a=$('#tFic_'+k), b=$('#fOn'); if(a) a.checked=!!on; if(b&&FBYNAME[gFilt]===k) b.checked=!!on;
+  if(k==='sf')for(const {box,group} of pinned26.values())box.checked=!!on&&group.some(p=>scope26.get('sf')?.has(p));
   if(!on&&selected&&selected.kind==='fic'&&selected.f===k){ selected=null; } }
 { const after=$('#tNeo')&&$('#tNeo').closest('label'); if(after){ const ls=FKEYS.map(k=>{ const l=document.createElement('label'); l.className='t'; l.innerHTML=`${FIC[k].name} places <span class="fbadge fx" style="margin-left:4px">Fiction</span> <input type="checkbox" class="sw" id="tFic_${k}">`; return l; });
   after.after(...ls); for(const k of FKEYS) $('#tFic_'+k).addEventListener('change',e=>ficSet(k,e.target.checked)); } }
@@ -25289,7 +25359,7 @@ let fQ='', fSer='', fSky=false, ficExtra=()=>true;
 const fRow=document.createElement('div'); fRow.id='fsrch'; fRow.hidden=true;
 fRow.innerHTML='<label class="fon" id="fOnL"><input type="checkbox" class="sw" id="fOn"> <span id="fOnT">Show on the sky</span></label><select id="fSer" aria-label="Which show"></select><label><input type="checkbox" id="fSky"> On the real sky only</label><input id="fSearch" type="search" placeholder="Search places, episodes or stars" aria-label="Search fiction places" autocomplete="off"><span id="fCount" aria-live="polite"></span>';
 gChips.before(fRow);
-$('#fOn').addEventListener('change',e=>{ const k=FBYNAME[gFilt]; if(k) ficSet(k,e.target.checked); });
+$('#fOn').addEventListener('change',e=>{ const k=FBYNAME[gFilt]; if(k){if(e.target.checked&&fSer){const list=FP.filter(p=>p.f===k&&p.ser.includes(fSer));if(list.length)selectWork26(list[0],list)}ficSet(k,e.target.checked)} });
 $('#fSer').addEventListener('change',e=>{ fSer=e.target.value; ficList(); });
 $('#fSky').addEventListener('change',e=>{ fSky=e.target.checked; ficList(); });
 { const inp=$('#fSearch'); inp.addEventListener('input',()=>{ fQ=inp.value; ficList(); });
@@ -25340,7 +25410,7 @@ GTAB2.fic=()=>{ $('#gCap').textContent='TV, film, books and games'; $('#gTitle')
   fRow.hidden=false; ficList(); };
 CARD2.fic=c=>{ const p=FP[+c.dataset.id]; if(!p) return; const was=c.classList.contains('sel');
   for(const x of gList.querySelectorAll('.gcard.sel')) x.classList.remove('sel'); if(was) return; c.classList.add('sel');
-  if(p.anchor){ ficFocus(p.anchor); if(phoneish()) setGallery(false); } else { const d=c.querySelector('details'); if(d) d.open=true; } };
+  if(p.anchor){ selectWork26(p,fSer?FP.filter(x=>x.f===p.f&&x.ser.includes(fSer)):undefined);ficFocus(p.anchor); if(phoneish()) setGallery(false); } else { const d=c.querySelector('details'); if(d) d.open=true; } };
 function ficGoSolar(p){ const t=p.tie; let o=null; const key=fslug(t.o)==='sol'?'sun':fslug(t.o);
   if(t.t==='earth') o=bodyByKey.earth; else o=bodyByKey[key]||SKY2.smoonById['m-'+key.replace(/_/g,'')]||null;
   if(!o){ toast('That place isn’t drawn in the solar system view.'); return; }
@@ -25589,7 +25659,7 @@ function backOn(o){
   if(o.kind==='con')return state.conNames;
   if(o.kind==='star')return state.starNames&&o.mag<1.3;
   if(o.kind==='dso')return state.dso;
-  if(o.kind==='sga')return sgaOn();
+  if(o.kind==='sga')return address26(o);
   if(o.kind==='sgl')return sglOn();
   if(o.kind==='sgc')return sgaOn()&&o.on;
   if(o===arrow.target||o===selected||o===hover) return !!o.v&&!(o.kind==='body'||o.kind==='comet');
@@ -26013,7 +26083,7 @@ if(/UniverseHeadView\/[56]\b/.test(navigator.userAgent)){
        const name=norm22(tail?s.replace(/^(turn |switch )/,'').replace(/ (on|off)$/,''):option[2]);
        const found=options22().filter(o=>o.keys.includes(name));
        const controls=found.length?found:options22().filter(o=>o.keys.some(t=>t.startsWith(name+' ')));
-       if(controls.length===1||found.length){
+       if(!(op==='show'&&work22().has(name))&&(controls.length===1||found.length)){
          const {box,title}=controls[0],on=op==='toggle'?!box.checked:!['disable','hide','off'].includes(op);
          if(on!==box.checked&&!box.disabled)box.click();
          say(title+(box.checked?' on':' off'));return;
@@ -26044,12 +26114,12 @@ if(/UniverseHeadView\/[56]\b/.test(navigator.userAgent)){
      if(work?.length){
        const mapped=work.filter(p=>p.anchor);
        const group=mapped.length?mapped:work;
-       choices22=Array.from(new Map(group.map(p=>[p.anchor||p,{t:p.n,go:()=>ficOpenPlace(p)}])).values());
+       choices22=Array.from(new Map(group.map(p=>[p.anchor||p,{t:p.n,go:()=>ficOpenPlace(p,work)}])).values());
        step22(0,0);return;
      }
      const i=$('#findIn');i.value=q;findOpen(i);
      const hits=findX.shown.filter(r=>norm22(r.t)===key||r.alias22?.includes(key));
-     if(!hits.length&&!findX.shown.length){
+     if(!hits.length&&!findX.shown.length&&!searchWork26(q)){
        const names=findX.items.flatMap(g=>g.rows.filter(r=>norm22(r.t)===key));
        hits.push(...names);
      }
@@ -26109,7 +26179,7 @@ function dot22(x,y,first){
   for(const o of stars)test(o,17);
   if(state.dso)for(const o of dsos)test(o,14);
   for(const o of spots)if(o.kind==='gal'?state.gal:o.kind==='sys'?state.sys:gxyOn(o))test(o,15);
-  for(const o of ficAnch)if(state['fic_'+o.f])test(o,16)
+  for(const o of ficAnch)if(ficOn(o))test(o,16)
  }
  if(best&&best.v){const p=proj(best.v);if(p)dist=Math.min(dist,Math.hypot(p.x-x,p.y-y))}
  for(const o of dots22)test(o,best?3:12);
@@ -26161,7 +26231,7 @@ function findBuild(){
   add('Meteor showers (where they seem to come from)',showers.map(o=>({t:o.name,s:'radiant',o})));
   add('Close asteroid passes',neos.map(o=>({t:o.name,s:o.x&&o.x.date?String(o.x.date).slice(0,10):'',o})));
   for(const k of FKEYS){ const F=FIC[k];
-    add('Fiction: '+F.name+' (shown on the real sky)',ficAnch.filter(a=>a.f===k).map(a=>{ const names=a.places.map(p=>p.n); return {t:names.slice(0,2).join(', ')+(names.length>2?' +'+(names.length-2):''),s:'at '+a.obj,k:names.join(' ')+' '+a.obj+' '+F.name,o:a}; }).sort((a,b)=>a.t.localeCompare(b.t)));
+    add('Fiction: '+F.name+' (shown on the real sky)',ficAnch.filter(a=>a.f===k).map(a=>{ const names=original26.get(a).map(p=>p.n); return {t:names.slice(0,2).join(', ')+(names.length>2?' +'+(names.length-2):''),s:'at '+a.obj,k:names.join(' ')+' '+a.obj+' '+F.name,o:a}; }).sort((a,b)=>a.t.localeCompare(b.t)));
   }
   add('Named stars',stars.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(o=>({t:o.name,s:(o.des||'')+' · mag '+(+o.mag).toFixed(1),k:o.con+' '+(CON_NAMES[o.con]||'')+' '+o.id,o})));add('Orbital observatories',[{t:'International Space Station',s:'ISS',o:G.iss},{t:'James Webb Space Telescope',s:'JWST',o:JWST}]);add('Generated background lights',dots22.map(o=>({t:o.name,s:'Simulated',o})),{typeOnly:true});
   add('Map options',options22().map(({box,title,keys})=>({t:title,k:keys.join(' '),s:'Toggle setting',go:()=>box.click()})),{typeOnly:true});
@@ -26187,6 +26257,12 @@ function findRender(){
   if(!findX.items) findX.items=findBuild();
   const q=fNorm(findInp().value).trim(), words=q.split(/\s+/).filter(Boolean);
   let html='', n=0; findX.shown=[]; findX.act=-1;
+  const scoped=findInp().id==='lSearch'?null:results26(q);
+  if(scoped){
+    findX.shown=scoped;
+    findList.innerHTML=scoped.length?'<div class="fg">Matching locations <b>'+scoped.length+'</b></div>'+scoped.map((r,i)=>'<div class="fr" role="option" data-i="'+i+'">'+esc(r.t)+'<span>'+esc(r.s)+'</span></div>').join(''):'<div class="fx">No matching locations in this story.</div>';
+    findList.scrollTop=0;findPlace();return;
+  }
   const pri=findX.pri, order=pri?findX.items.filter(g=>pri(g.label)).concat(findX.items.filter(g=>!pri(g.label))):findX.items;
   const exact20=new Map();if(q&&!pri){for(const g of order){if(!g.typeOnly){const hit=g.rows.filter(r=>r.n.includes(q)&&fNorm(r.t).trim()===q);if(hit.length)exact20.set(g,hit)}}}
   for(const g of (exact20.size?[...exact20.keys(),...order.filter(g=>!exact20.has(g))]:order)){
@@ -26206,7 +26282,7 @@ function findOpen(inp,pri){ if(inp&&inp.nodeType===1){ findX.inp=inp; findX.pri=
   findX.open=true; findList.classList.add('on'); findInp().setAttribute('aria-expanded','true'); findRender(); }
 function findClose(){ findX.open=false; findList.classList.remove('on'); const i=findInp(); if(i) i.setAttribute('aria-expanded','false'); }
 function findPick(i,voice22=false){ const r=findX.shown[i]; if(!r) return; findClose(); const inp=findInp(); if(inp.id==='findIn') inp.value=''; inp.blur();
-  nav20.reset();if(r.go) r.go(); else if(r.o) focus(r.o);
+  nav20.reset();if(r.go) r.go(); else if(r.o){if(r.o.kind==='fic'){const all=original26.get(r.o);selectWork26(all.find(p=>norm26(p.n)===norm26(r.t))||all[0])}focus(r.o)}
   if(window.hands21&&selected&&!Range14.active)center24();else if(!voice22&&state.mode==="sky"&&(DIR9.glassesOn()||phone.on||XR9.presenting()))slew=null;
   if(innerWidth<=700||coarse){ panel.classList.remove('open'); menuBtn.setAttribute('aria-expanded',false); } }
 function findAct(d){ const rows=findList.querySelectorAll('.fr'); if(!rows.length) return;
@@ -27445,6 +27521,7 @@ const SGA_RGB=[0.5,0.7,1], SGA_K1='ue-sga', SGA_K2='ue-sgalit';
 const sgaLS=(k,d)=>{ try{ const v=localStorage.getItem(k); return v==null?d:v==='1'; }catch(e){ return d; } };
 state.sga=sgaLS(SGA_K1,true); state.sgaLit=sgaLS(SGA_K2,true);
 const sgaOn=()=>state.sga&&state.fic_sg;
+const address26=o=>sgaOn()&&(!scope26.has('sg')||[...scope26.get('sg')].some(p=>sgaById[p.id]===o));
 const sglOn=()=>state.sgaLit&&state.fic_sg;
 const sgaGlyph={}; for(const [n,name,c] of SGA.glyphs) sgaGlyph[c||name]=n;
 const sgaCen=nm=>{ const c=SGA.cen[nm]; return radec(c[0],c[1],1); };
@@ -27511,14 +27588,14 @@ function sgaFrame(){
   sgaArc.visible=sgaHl.visible=!!o;
   if(!sky) return;
   const zs=Math.min(1.6,Math.max(0.8,Math.sqrt(45/state.fov)));
-  if(sgaOn()) for(const a of sgaList){ if(belowHz(a.v,0.5)) continue; gPut(a.v,SGA_RGB,(a===sgaCur?20:14)*zs,3,a===sgaCur||a===hover?1:0.85); if(a===sgaCur) gPut(a.v,[0.85,0.93,1],34*zs,0,0.9); }
+  if(sgaOn()) for(const a of sgaList){ if(!address26(a)||belowHz(a.v,0.5)) continue; gPut(a.v,SGA_RGB,(a===sgaCur?20:14)*zs,3,a===sgaCur||a===hover?1:0.85); if(a===sgaCur) gPut(a.v,[0.85,0.93,1],34*zs,0,0.9); }
   if(o) for(const c of sgcL) if(c.on) gPut(c.v,[0.85,0.93,1],15*zs,0,0.95); }
 { const _f=ficFrame; ficFrame=function(){ _f.apply(this,arguments); sgaFrame(); }; }
 { const _p=guideSkyPicks; guideSkyPicks=function(){ const L=_p();
-  if(sgaOn()) for(const a of sgaList) L.push([a,10]);
+  if(sgaOn()) for(const a of sgaList) if(address26(a))L.push([a,10]);
   if(sglOn()) for(const c of sglList) L.push([c,12]);
   return L; }; }
-LBL2.sga=o=>sgaOn()&&(state.fov<100||o===hover||o===selected);
+LBL2.sga=o=>address26(o)&&(state.fov<100||o===hover||o===selected);
 LBL2.sgl=o=>sglOn()&&(state.fov<120||o===hover||o===selected);
 LBL2.sgc=o=>o.on&&state.mode==='sky';
 /* popups */
@@ -28783,7 +28860,7 @@ SKY2.rate9={RATE9,clockUser};
    so other names make room for them, and when two fiction names would cover each other the second one moves just
    above or below. Names of places below the horizon stay hidden with their marks, as every other name does. */
 const FKEEP={on:true};
-const fkeep=o=>FKEEP.on&&o&&((o.kind==='fic'&&ficOn(o)&&(!o.body||state.planets!==false))||(o.kind==='sga'&&sgaOn()));
+const fkeep=o=>FKEEP.on&&o&&((o.kind==='fic'&&ficOn(o)&&(!o.body||state.planets!==false))||(o.kind==='sga'&&address26(o)));
 /* fiction names go first in the name lists, so other names make room for them */
 const fkeepSort=list=>{ if(!list||list._fk9===list.length) return; const a=[], b=[];
   for(const L of list){ const k=L&&L.obj&&L.obj.kind; (k==='fic'||k==='sga'?a:b).push(L); }
@@ -28955,7 +29032,7 @@ function sgdStrip(o){ let S=sgdStrips.get(o); if(S) return S;
   S={el,ln,w:0,h:0,big:false}; sgdStrips.set(o,S); return S; }
 function sgdFrame(){
   const sky=state.mode==='sky', on=SGD9.on&&sky&&sgaOn(), placed=[];
-  for(const o of sgaList){ const pick=o===sgaCur||o===hover; let show=on&&(pick||state.fov<=40)&&!belowHz(o.v,0.5);
+  for(const o of sgaList){ const pick=o===sgaCur||o===hover; let show=on&&address26(o)&&(pick||state.fov<=40)&&!belowHz(o.v,0.5);
     const p=show&&projWith(camera,o.v); if(!p||p.x<-40||p.y<-40||p.x>W+40||p.y>H+40) show=false;
     let S=sgdStrips.get(o); if(!show){ if(S&&!S.el.hidden){ S.el.hidden=S.ln.hidden=true; } continue; }
     S=sgdStrip(o); if(S.big!==pick){ S.big=pick; S.el.classList.toggle('big',pick); S.w=0; }
@@ -29213,7 +29290,7 @@ ficExtra=p=>p.f!==SFK||!fMedV||ficSfWork(p).m===fMedV;
     fOnly.hidden=!ficOnly; if(ficOnly) fOnly.innerHTML=`On the sky: only ${esc(FIC.sf.ser[fSer]||fSer)} <button id="fOnlyX">Show every work</button>`;
     return r; }; }
 /* open a fiction place: on the sky if it has a real position, otherwise its card in the Fiction tab */
-function ficOpenPlace(p){ if(!p) return;
+function ficOpenPlace(p,group){ if(!p) return; if(p.anchor)selectWork26(p,group);
   if(p.anchor){ ficFocus(p.anchor); return; }
   gTab='fic'; gFilt=FIC[p.f].name; fSer=''; fMedV=''; fMed.value=''; fQ=p.n; const inp=$('#fSearch'); if(inp) inp.value=p.n;
   if(!galOpen) setGallery(true); renderGallery();
@@ -31355,7 +31432,7 @@ function track12(){
 function showItem12(o){
  if(!o)return false;
  if(o.kind==='fic')return ficOn(o);
- if(o.kind==='sga'||o.kind==='sgc')return sgaOn();
+ if(o.kind==='sga')return address26(o);if(o.kind==='sgc')return sgaOn();
  if(o.kind==='sgl')return sglOn();
  return false;
 }
@@ -31535,7 +31612,7 @@ function explore(){
  main.innerHTML=`<div class="line"><input type="search" placeholder="Work, star, creator, episode…" aria-label="Search atlas" value="${H(q)}"><select aria-label="Medium" id="med"><option value="">All media</option>${[...new Set(rows.map(r=>r.medium))].sort().map(m=>`<option value="${m}">${norm(m)}</option>`).join('')}</select><select aria-label="Evidence" id="ev"><option value="">All evidence</option><option value="strict">Canon · unflagged</option><option value="bad">Needs review</option><option value="saved">Saved</option><option value="new">Atlas additions</option></select>${btn('reset','Clear')}</div><p id="count12"></p><div id="list12" class="cards"></div><div id="more12"></div>`;
  const input=$a('input'),med=$a('#med'),ev=$a('#ev');nav20.attach(input);med.value=medium;ev.value=filter;
  function list(){
- const found=[...userRows,...rows.filter(r=>!userRows.includes(r))].filter(r=>(!medium||r.medium===medium)&&(!filter||({strict:r.canon==='canon'&&!r.bad,bad:r.bad,saved:saved.includes(r.i),new:userRows.includes(r)})[filter])&&q.toLowerCase().trim().split(/\s+/).every(w=>r.search.includes(w)));
+ const match26=searchWork26(q),workSet26=match26&&new Set(match26.items.map(p=>p.n));const found=[...userRows,...rows.filter(r=>!userRows.includes(r))].filter(r=>(!workSet26||workSet26.has(r.place))&&(!medium||r.medium===medium)&&(!filter||({strict:r.canon==='canon'&&!r.bad,bad:r.bad,saved:saved.includes(r.i),new:userRows.includes(r)})[filter])&&q.toLowerCase().trim().split(/\s+/).every(w=>r.search.includes(w)));
  $a('#count12').textContent=found.length+' of '+rows.length+' references · Includes the original three series guides';
  $a('#list12').innerHTML=found.slice(0,limit).map(tile).join('')||'No matches. Try a broader search.';
  $a('#more12').innerHTML=found.length>limit?btn('more','Show more'):'';
@@ -31583,6 +31660,7 @@ function visit(p,i=0){
  const r=p[i];if(!r||r.bad)return;
  dlg.close();finish();setGallery(false);G.stopWatch?.();selected=null;hideTip();
  const o=solarObj(r);
+ const entry26=r.old||FP.find(p=>p.f===SFK&&p.n===r.place&&ficSfWork(p).t===r.work);if(entry26?.anchor)selectWork26(entry26);
  if(o){if(bodyByKey[fslug(r.k)]||o.kind==='smoon')ficGoSolar({tie:{o:r.k,t:'solar_system_body'}});else{setMode('solar');flyTo(o)}}
  else if(r.xyz){setMode('sky');const u=radec(+r.ra_h,+r.dec_deg,1);mark.position.copy(u).multiplyScalar(R_STAR*.94);mark.visible=true;nav20.atlas(mark.position);if(!DIR9.glassesOn())slewTo(u,32);else slew=null}
  else if(r.old?.anchor)ficFocus(r.old.anchor);
@@ -31821,7 +31899,7 @@ function guide20(){
  ['04   Fly a mission','Choose Watch a launch and search by mission, rocket, site or year. Open a flight and use the timeline or event controls to skip between stages. Drag to orbit the vehicle and scroll or pinch to change distance. Read the flight notes for estimated segments. Recording links and synchronization depend on the mission.'],
  ['05   Atlas and fiction','Explore searches by title, creator and place. Check each entry for its real counterpart and evidence. A fictional name can share a sightline with a catalogued star. Review tags flag uncertain associations. Try Journeys for a guided route or Gates for a dialing sequence.'],
  ['06   Weather and satellites','Choose your observing place, enable the desired weather or satellite layers and check their timestamps. Search storms by name or year. Online layers need a connection. Satellite positions are predictions from orbital elements.'],
- ['07   Phone and theater glasses','In Head View beta 6, tap Lock for display and tracking. Hold Lock to toggle the display separately. Tap Mic and say “Find Sirius”, “Repeat”, “Reading off” or “Mic off”. Tap to restore hidden controls after four seconds. Hold Mic to change maps. Hold a movable panel for three seconds until highlighted, drag to move, pinch to scale, then double tap to secure. While Mic is on only the microphone toggle stays visible. Open Voice commands at the bottom of Settings for the complete list. Say Switch views, Sky view, Solar system view or Ground view. Say Backward, Pause or Forward to control time. Say Zoom in, Zoom out or Center to return to the selected target. Say a star, series, or mission name. Try Star Trek, Next, Watch Apollo 11, Next event, 10 times speed, Exit flight, or Turn on constellation lines. Say Result two to choose from matches. Head View checks connected audio devices automatically. Shokz appears on the Mic button when detected by product name. Narration waits for a recognized Shokz output and pauses on disconnect. Reconnect, enable Mic again and say “Repeat” if needed. The app requests a matching headset microphone when available. Android speech services may choose another input. Embedded video and other media follow Samsung Media output. Keep your phone in landscape for a wide frame. Face forward and allow USB access. Double-tap the map to freeze or resume steering. Recenter sets forward again. If the arrow points down, the object may be below your horizon. Voice search sends a single request to your device or browser speech service, which may process audio online. Typing always works.']
+ ['07   Phone and theater glasses','In Head View beta 6, tap Lock for display and tracking. Hold Lock to toggle the display separately. Tap Mic and say “Find Sirius”, “Repeat”, “Reading off” or “Mic off”. Tap to restore hidden controls after four seconds. Search for a series or location to limit fictional labels to its story. Earlier choices stay on until you turn them off in Settings. Hold Mic to change maps. Hold a movable panel for three seconds until highlighted, drag to move, pinch to scale, then double tap to secure. While Mic is on only the microphone toggle stays visible. Open Voice commands at the bottom of Settings for the complete list. Say Switch views, Sky view, Solar system view or Ground view. Say Backward, Pause or Forward to control time. Say Zoom in, Zoom out or Center to return to the selected target. Say a star, series, or mission name. Try Star Trek, Next, Watch Apollo 11, Next event, 10 times speed, Exit flight, or Turn on constellation lines. Say Result two to choose from matches. Head View checks connected audio devices automatically. Shokz appears on the Mic button when detected by product name. Narration waits for a recognized Shokz output and pauses on disconnect. Reconnect, enable Mic again and say “Repeat” if needed. The app requests a matching headset microphone when available. Android speech services may choose another input. Embedded video and other media follow Samsung Media output. Keep your phone in landscape for a wide frame. Face forward and allow USB access. Double-tap the map to freeze or resume steering. Recenter sets forward again. If the arrow points down, the object may be below your horizon. Voice search sends a single request to your device or browser speech service, which may process audio online. Typing always works.']
  ];
  for(const [name,text] of topics)hero.insertAdjacentHTML('beforeend','<details'+(name===topics[0][0]?' open':'')+'><summary>'+H(name)+'</summary><p>'+H(text)+'</p></details>');
  for(const section of document.querySelectorAll('#help9 section')){

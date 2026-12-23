@@ -47,3 +47,7 @@ Thanks to NASA Marshall’s Saturn team led by [Wernher von Braun](https://scien
 | Falcon Heavy | [SpaceX](https://new.spacex.com/vehicles/falcon-heavy) confirms 70 m by 12.2 m, 27 first-stage engines and one upper-stage engine. The side boosters separate from the center core. |
 
 These acknowledgements concern the real vehicles. The organizations and individuals cited have not certified the printable interpretations. Reference links credit factual research and confer no rights to logos, imagery or third-party artwork.
+
+## Printing a complete kit
+
+Extract the archive and open **Start here.html** to check off each physical copy. Every ship includes a PRINT LIST.txt and a Parts and dependencies.csv. The Unique parts.csv index maps 392 body geometries and nine link types to their kits.

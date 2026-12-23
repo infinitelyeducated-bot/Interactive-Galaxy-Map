@@ -21474,7 +21474,7 @@ const dots22=[];
     const mag=7.6-3.1*Math.pow(R(),2.2), k=Math.min(1,0.3+Math.pow(10,-0.4*(mag-4.6))*0.7);
     list.push({v:new V3(e[0]*R_STAR,e[2]*R_STAR,-e[1]*R_STAR), rgb:spRGB(cls[(R()*cls.length)|0]).map(c=>c*k*0.8), px:Math.max(1.2,1.1+(7.6-mag)*1.15)});
   }
-  list.forEach((p,i)=>dots22.push({kind:'simdot',v:p.v,u:p.v.clone().normalize(),name:'Simulated star '+(i+1),px:p.px}));const bg=pointCloud(list); bg.renderOrder=1; scene.add(bg);
+  list.forEach((p,i)=>dots22.push({kind:'simdot',v:p.v,u:p.v.clone().normalize(),name:'Simulated star '+(i+1),px:p.px}));const bg=pointCloud(list); bg.visible=false;bg.renderOrder=1;scene.add(bg);const label27=document.createElement('label');label27.className='t';label27.innerHTML='Simulated background stars <input id="sim27" class="sw" type="checkbox">';$('#tStar').closest('label').after(label27);$('#sim27').onchange=e=>bg.visible=e.target.checked;
 }
 
 /* ---------- Catalog stars ---------- */
@@ -22870,8 +22870,8 @@ function setMode(m){
   if(m==='solar'){ lastBeltMs=null; if(!fly.started){ fly.started=true; fcam.position.set(0,7,15); fcam.lookAt(0,0,0); overview(); } }
   updateFreeBtn(); setHelp();afterView12(carry12);
 }
-$('#mSky').addEventListener('click',()=>setMode('sky'));
-$('#mSol').addEventListener('click',()=>setMode('solar'));
+$('#mSky').addEventListener('click',()=>{if(state.mode!=='sky'){nav27.snapshot();nav27.fade(()=>setMode('sky'))}});
+$('#mSol').addEventListener('click',()=>{if(state.mode!=='solar'){nav27.snapshot();nav27.fade(()=>setMode('solar'))}});
 
 /* ---------- Projection helpers and picking ---------- */
 const _v=new V3();
@@ -23218,7 +23218,7 @@ function endPtr(e){
     const now=performance.now();
     if(e.type==='pointerup'&&(drag.touch?Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<14&&drag.moved<36:drag.moved<7&&now-drag.t0<450)){                 // a click or tap
       const o=pick(e.clientX,e.clientY,drag.touch);
-      select12(drag.touch?dot22(e.clientX,e.clientY,o):o,e);if(drag?.touch&&window.hands21&&selected&&!Range14.active)center24();
+      nav27.snapshot();nav27.request(null);select12(drag.touch?dot22(e.clientX,e.clientY,o):o,e);if(drag?.touch&&window.hands21&&selected&&!Range14.active)center24();
       state.vy=state.vp=0;
     } else if(now-drag.t>90){ state.vy=state.vp=0; }   // released after holding still: no fling
     drag=null; cv.classList.remove('drag');
@@ -23910,14 +23910,119 @@ function updateFlight(dt,now){
   fcam.updateMatrixWorld();
   if(!fly.follow&&!fly.anim){ /* keep the free-flight state in step */ }
 }
+const nav27=(()=>{
+ const history=[],reduced=matchMedia('(prefers-reduced-motion: reduce)');
+ let requested=null,restoring=false,transition=null,velocity=0,previousRate=0,blendStart=0,from=0,session=null;
+ const overlay=new THREE.Scene(),cam=new THREE.OrthographicCamera(-1,1,1,-1,0,3);
+ cam.position.z=1;
+ const curtain=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.MeshBasicMaterial({color:0x030b18,transparent:true,depthTest:false,depthWrite:false}));
+ curtain.frustumCulled=false;curtain.renderOrder=10;overlay.add(curtain);
+ const badge=document.createElement('canvas');badge.width=600;badge.height=200;
+ const ctx=badge.getContext('2d'),texture=new THREE.CanvasTexture(badge);
+ texture.minFilter=THREE.LinearFilter;texture.generateMipmaps=false;
+ const glyph=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,transparent:true,depthTest:false,depthWrite:false}));
+ glyph.frustumCulled=false;glyph.renderOrder=2;overlay.add(glyph);
+ let previousLabel='';
+ function snapshot(){
+  if(restoring)return;
+  const flight=Range14.active;
+  const shot={o:selected,m:state.mode,asked:selected===requested,yaw:state.yaw,pitch:state.pitch,fov:state.tFov,
+   eye:fcam.position.clone(),follow:fly.follow,az:fly.az,el:fly.el,dist:fly.dist,lock:fly.lock,y:fly.yaw,p:fly.pitch,
+   flight:flight?.L,ms:clk.ms,run:clk.play,rate:flight?.speed16,space:flight?.space};
+  const old=history.at(-1);
+  if(old&&old.o===shot.o&&old.m===shot.m&&old.flight===shot.flight&&old.pitch===shot.pitch&&old.yaw===shot.yaw)history.pop();
+  history.push(shot);if(history.length>32)history.shift()
+ }
+ function fade(change){
+  if(reduced.matches||document.hidden){change();return}
+  if(transition&&!transition.done){transition.change=change;return}
+  const current=transition={change,t:performance.now(),done:false};setTimeout(()=>{if(transition===current&&!current.done)tick(Math.max(performance.now(),current.t+180))},185)
+ }
+ function back(){
+  const a=history.pop();if(!a)return false;
+  fade(()=>{
+   restoring=true;
+   try{
+    document.querySelector('.catch22[open]')?.close();
+    if(Range14.active)Range14.end();
+    if(a.flight){Range14.start(a.flight);if(Range14.active){Range14.view25(a.space);clk.ms=a.ms;clk.play=a.run;Range14.active.speed16=a.rate}return}
+    setMode(a.m);release12();slew=null;gTrack=null;hideTip();fly.anim=null;
+    selected=a.o;requested=a.asked?a.o:null;
+    if(selected?.kind==='fic'&&!ficOn(selected))selected=requested=null;
+    state.yaw=a.yaw;state.pitch=a.pitch;state.fov=state.tFov=a.fov;state.vp=state.vy=0;
+    fly.pos.copy(a.eye);fcam.position.copy(a.eye);fly.vel.set(0,0,0);
+    Object.assign(fly,{follow:a.follow,dist:a.dist,yaw:a.y,pitch:a.p,az:a.az,el:a.el,lock:a.lock});
+    if(selected){center24();showTip(selected)}
+    updateFreeBtn()
+   }finally{restoring=false}
+  });return true
+ }
+ function time(rate,now,ms,flight){
+  if(!clk.play){velocity=previousRate=0;blendStart=0;return 0}
+  if(reduced.matches||session!==flight){session=flight;velocity=previousRate=rate;blendStart=0}
+  if(rate!==previousRate){from=velocity;previousRate=rate;blendStart=now}
+  if(blendStart){
+   const k=clampN((now-blendStart)/260,0,1);
+   velocity=from+(rate-from)*k*k*(3-2*k);if(k===1)blendStart=0
+  }else velocity=rate;
+  return velocity*ms
+ }
+ function tick(now){
+  const f=transition;if(!f)return;
+  if(!f.done&&now-f.t>=180){f.done=true;f.t=now;f.change()}
+  else if(f.done&&now-f.t>=270)transition=null
+ }
+ function position(){
+  if(!requested||requested!==selected||state.mode!=='sky'||!state.hz||!state.ground||Range14.active)return;
+  const v=requested.skyV||requested.v||requested.u;
+  if(!v?.isVector3||v.lengthSq()<1e-12)return;
+  const {alt,az}=altAzOf(v);if(alt>=0)return;
+  const name=requested.name||requested.obj||'Target';
+  return {v,alt,az,name,label:Math.abs(alt).toFixed(1)+'° below horizon · '+Math.round(az)%360+'° azimuth'}
+ }
+ function draw(now){
+  if(requested&&requested!==selected)requested=null;
+  const obs=position(),p=obs&&proj(obs.v);
+  glyph.visible=!!p;
+  if(p){
+   const key=obs.name+obs.label;
+   if(previousLabel!==key){
+    previousLabel=key;ctx.clearRect(0,0,600,200);
+    ctx.strokeStyle='#ffcd72';ctx.lineWidth=4;ctx.fillStyle='#031523ed';
+    ctx.beginPath();ctx.arc(300,100,25,0,Math.PI*2);ctx.fill();ctx.stroke();
+    ctx.fillStyle='#fff2bc';ctx.beginPath();ctx.arc(300,100,9,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#041426ee';ctx.fillRect(45,131,510,69);ctx.textAlign='center';ctx.fillStyle='#fff3cd';ctx.font='bold 28px system-ui';ctx.fillText(obs.name,300,159,492);
+    ctx.fillStyle='#ffd58f';ctx.font='25px system-ui';ctx.fillText(obs.label,300,190,495);texture.needsUpdate=true;
+   }
+   glyph.position.set(2*p.x/W-1,1-2*p.y/H,0);glyph.scale.set(600/W,200/H,1);
+   if(requested===bodyByKey.moon&&state.planets){
+    const prev=moonDisc.visible,order=moonDisc.renderOrder;
+    moonDisc.visible=true;moonDisc.renderOrder=1000;
+    renderer.clearDepth();renderer.render(moonDisc,camera);moonDisc.visible=prev;moonDisc.renderOrder=order;
+   }
+  }
+  curtain.visible=!!transition;
+  if(transition){const k=clampN((now-transition.t)/(transition.done?270:180),0,1);curtain.material.opacity=transition.done?1-k*k*(3-2*k):k*k*(3-2*k)}
+  if(p||transition)renderer.render(overlay,cam)
+ }
+ function request(o){requested=o||null;if(!o)return;
+  if(o.kind==='simdot'){const b=$('#sim27');if(b&&!b.checked)b.click()}
+  const obs=position();
+  if(obs){slew=null;state.vp=state.vy=0;setDir(obs.v);toast(obs.name+' · '+obs.label)}
+ }
+ return {snapshot,back,fade,time,tick,position,request,draw,get transitioning(){return !!transition},get target(){return requested}};
+})();
+
+
 function frame(now){
+  nav27.tick(now);
   const dt=Math.min(0.05,(now-last)/1000); last=now;
   if(!frame.started){ frame.started=true; setTimeout(()=>$('#splash').classList.add('gone'),250); }
   // clock
   const replay16=Range14.active,elapsed16=performance.now();
   const step16=replay16?Math.max(0,Math.min(1000,elapsed16-(replay16.tick16??elapsed16))):dt*1000;
   if(replay16)replay16.tick16=elapsed16;
-  if(clk.play){ const want=clk.ms+(replay16?.speed16??RATES[clk.idx])*step16; clk.ms=Math.max(T_MIN,Math.min(T_MAX,want));
+  const delta27=nav27.time(replay16?.speed16??RATES[clk.idx],now,step16,replay16);if(clk.play){ const want=clk.ms+delta27; clk.ms=Math.max(T_MIN,Math.min(T_MAX,want));
     if(want!==clk.ms&&Math.abs(RATES[clk.idx])>1){ clk.play=false; toast('The clock reaches its limit here. It runs from the year 1000 to 3000.'); } }
   Range14.before();updateEphemeris(clk.ms);
   renderer.clear();
@@ -24009,7 +24114,7 @@ function frame(now){
   if(!globeEl.hidden&&tip.classList.contains('on')) globeRender(dt);
   if(tipObj&&tipObj.kind==='sys'&&tip.classList.contains('on')){ const oc=document.getElementById('tipOrb'); if(oc) drawOrbits(oc,tipObj,now); }
   if(galOpen&&gOrb&&gSel) drawOrbits(gOrb,gSel,now);
-  updateHUD(); updateClockUI();Range14.draw();window.MapProjection19.main(cv);
+  updateHUD(); updateClockUI();Range14.draw();nav27.draw(now);window.MapProjection19.main(cv);
   requestAnimationFrame(frame);
 }
 /* ===================== v8: the sky from a place on Earth =====================
@@ -24811,7 +24916,7 @@ function watchEclipse(e){
   if(e.type==='lunar'){
     const sd=(e.sdPen||e.sdPartial||60)*60000, start=e.ms-Math.min(sd,e.sdPartial?e.sdPartial*60000+25*60000:sd)-5*60000;
     setClock(start); rateIdx(60); clk.play=false; updateEphemeris(clk.ms); skyEph(clk.ms);
-    if(!e.seen){ state.ground=false; const g=$('#tGround'); if(g) g.checked=false; }
+    if(!e.seen)toast('This event is below your local horizon.');
     slewTo(moon.u,3.2); selected=moon; showTip(moon); gTrack=()=>bodyByKey.moon.u; watch={type:'lunar',e};
     toast(e.seen?eclTitle(e)+': clock set before it starts, running 1 minute a second. The view follows the Moon.':'The Moon is below your horizon then, so the ground is hidden to let you watch. Running 1 minute a second.');
   } else {
@@ -25192,7 +25297,7 @@ const FIC={
 FIC.sf={name:'More sci-fi',col:'#9be564',rgb:[0.61,0.9,0.39],ser:Object.fromEntries(Object.entries(FICSF).map(([k,v])=>[k,v.t+(v.y?' ('+v.y+')':'')])),
   note:'Books, short stories, films, TV, anime, comics and video games set at real places, found in a sweep of Wikipedia and other pages on 15 and 16 December 2026. Star Trek, Stargate and Babylon 5 have their own groups. Each card says how sure the link is: named in the work itself, said by the makers, from licensed tie-in books, or a fan pick.'};
 const FKEYS=['sg','st','b5','sf'], FBYNAME=Object.fromEntries(FKEYS.map(k=>[FIC[k].name,k]));
-for(const k of FKEYS) if(state['fic_'+k]==null) state['fic_'+k]=false;
+for(const k of FKEYS) state['fic_'+k]=false;
 const FILMS={st:['','The Motion Picture','The Wrath of Khan','The Search for Spock','The Voyage Home','The Final Frontier','The Undiscovered Country','Generations','First Contact','Insurrection','Nemesis','Star Trek (2009)','Into Darkness','Beyond','Section 31']};
 { const st=document.createElement('style'); st.textContent=`
 .lbl.fic{font-style:italic;font-weight:600;text-shadow:0 0 4px #000,0 0 2px #000} ${FKEYS.map(k=>`.lbl.fic.${k}{color:${FIC[k].col}}`).join(' ')}
@@ -25616,7 +25721,7 @@ function eitherNote(o){
     if(skyPtr.target===o&&WHY[skyPtr.why]) h+=`<p class="note">${WHY[skyPtr.why]}</p>`;
     if(u&&state.hz&&o.kind!=='con'&&!(skyPtr.target===o&&skyPtr.why==='earth')){ const a=altAzOf(u), dw=DIRW[Math.round(a.az/45)%8];
       if(a.alt<0) h+=`<p class="note hzn">Below your horizon right now: ${Math.round(-a.alt)}° under the ground toward the ${dw}, seen from ${esc(placeTxt())}.`+
-        (state.ground?` <button class="act" data-either="ground">See through the ground</button>`:' The ground is see-through, so you are looking down through Earth.')+`</p>`;
+        (state.ground?` <button class="act" data-either="ground">Show this object through Earth</button>`:' The ground is see-through, so you are looking down through Earth.')+`</p>`;
       else if(skyPtr.target===o) h+=`<p class="note">${Math.round(a.alt)}° up toward the ${dw} from ${esc(placeTxt())}.</p>`; }
     if(skyPtr.target===o&&skyPtr.why!=='earth') h+=`<button class="act" data-either="solar">Fly there in Solar System</button>`;
   } else if(arrow.on&&arrow.target===o){
@@ -25627,7 +25732,7 @@ function eitherNote(o){
 let tipNoNote=false;
 { const _t=tipHTML; tipHTML=function(o){ const h=_t(o); return h+eitherNote(o); }; }
 tipBody.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('button[data-either]'); if(!b) return; e.stopPropagation(); const o=selected; const k=b.dataset.either;
-  if(k==='ground'){ state.ground=false; const g=$('#tGround'); if(g) g.checked=false; tipObj=null; if(o) showTip(o); return; }
+  if(k==='ground'){if(o){selected=o;nav27.request(o);center24();showTip(o)}return;}
   if(!o) return;
   if(k==='solar'){ pointOff(); setMode('solar'); focus(o); }
   else if(k==='sky'){ arrowOff(); setMode('sky'); focus(o); } });
@@ -25684,7 +25789,7 @@ function backLabels(){
 SKY2.either={arrow,skyPtr,arrowShot,lookAtSpace,eitherFocus,eclSolar,passSolar,showerSolar,isSkyThing,isSpaceThing,altAzOf};
 /* when the thing is under the ground, face the horizon above it instead of the dirt, so you see which way it is */
 { const _f2=focus; focus=function(o){ _f2(o);
-  if(state.mode!=='sky'||!slew||!state.hz||!state.ground||!o) return;
+  if(state.mode!=='sky'||!slew||!state.hz||!state.ground||!o||findX.open||window.hands21) return;
   const a=altAzOf(slew.to); if(a.alt>=-0.5) return;
   slewTo(localToSky(a.az,8,new V3()),Math.max(slew.f1,60));
   toast(((o.kind==='fic'?o.obj:o.name)||'It')+' is '+Math.round(-a.alt)+'° below your horizon toward the '+DIRW[Math.round(a.az/45)%8]+'. The view faces that way.'); }; }
@@ -25879,6 +25984,9 @@ function voiceView25(s){
  const name=s.replace(/^(?:switch(?: over| view)? to|change(?: view)? to|go to|take me to|show me|show|open|enter) (?:the )?/,'').replace(/ (?:mode|view)$/,'');
  const sky=['sky','night sky','starfield','star field'].includes(name),solar=['solar','solar system','space'].includes(name),ground=['ground','ground map','ground level','launch pad','pad'].includes(name);
  if(!swap&&!sky&&!solar&&!ground)return false;
+ nav27.snapshot();nav27.fade(()=>change27(swap,sky,solar,ground));return true
+}
+function change27(swap,sky,solar,ground){
  document.querySelector('dialog.catch22[open]')?.close();
  if(galOpen)setGallery(false);
  findClose();panel.classList.remove('open');menuBtn.setAttribute('aria-expanded','false');
@@ -25908,7 +26016,7 @@ function voiceIndex25(){
  document.body.append(dialog);
  const input=dialog.querySelector('input'),list=dialog.querySelector('article');
  const groups=[
- ['Views',['Switch views','Toggle between Sky and Solar System or between launch and solar cameras. Also “change view”, “swap views”, “next view” or “toggle view”.'],['Switch to sky view','Sky, night sky, star field or starfield. During a launch this selects the ground camera.'],['Switch to solar system view','Solar, solar view, solar system or space view.'],['Switch to ground view','Look down at the local ground map. During a launch, return to the pad camera without restarting. Also “ground map” or “launch pad”.'],['Map two · Explorer','Switch between Map V2 and Explorer. This reloads the map.']],
+ ['Navigation and controls',['Take me back','Return to the previous target or camera view. Backward changes time instead.'],['Reset','Restore this map’s default settings and startup view. Keeps saved pins and custom photos. Reset view only resets the camera.'],['Where is the Moon','Show the requested object and its direction, even below the horizon. Say Where is it to hear the altitude of a selection.'],['Pan left · Look up','Also right, down, turn or tilt. Reset camera restores the launch camera.'],['Press [button name]','Use the displayed name. Say Expand or Collapse followed by a section. Permission prompts and private actions require touch.'],['Set [setting] to [value]','Set a slider, date, field or list selection. Say Now for the current time.'],['Open settings · Close settings','Read section names. Say List commands for help.']],['Views',['Switch views','Toggle between Sky and Solar System or between launch and solar cameras. Also “change view”, “swap views”, “next view” or “toggle view”.'],['Switch to sky view','Sky, night sky, star field or starfield. During a launch this selects the ground camera.'],['Switch to solar system view','Solar, solar view, solar system or space view.'],['Switch to ground view','Look down at the local ground map. During a launch, return to the pad camera without restarting. Also “ground map” or “launch pad”.'],['Map two · Explorer','Switch between Map V2 and Explorer. This reloads the map.']],
  ['Find and navigate',['Sirius · ISS · JWST · Mars','Say a name or use Find, Show me, Select, Search for, Go to, Locate, Take me to, Open or Tell me about followed by a target.'],['Star Trek · Stargate · Babylon five','Say a tracked series or work to visit its mapped locations.'],['Next · Previous','Move between matches. Also “next result” and “previous result”.'],['Result one · Number two · Option three','Choose a numbered match. Use one through five.'],['Observe from London','Search for a city. Also “city” or “location” followed by a place.'],['Hurricane Katrina','Find a weather record by saying hurricane, storm or typhoon followed by a name.']],
  ['Camera and reading',['Zoom in · Zoom out','Center the chosen object and change distance. Add a factor, for example “zoom in two times”.'],['Center · Center target','Center the selection. Also “center it”, “center selection” or “center selected object”.'],['Reset view','Reset the map camera.'],['Read · Repeat','Hear the last description again. Also “read again”, “read that”, “describe” or “tell me more”.'],['Reading on · Reading off','Enable or mute automatic descriptions.'],['Close','Dismiss the object popup and search results.']],
  ['Headset and microphone',['Lock view · Unlock view','Enable or disable headset steering. Also “lock headset” and “unlock headset”.'],['Freeze · Resume','Hold or resume head steering. Resume also plays time when steering is not frozen.'],['Recenter','Set your current head direction as forward.'],['Mic off · Microphone off','Return to touch controls. Tap Mic to start listening again.']],
@@ -25916,7 +26024,7 @@ function voiceIndex25(){
  ['Settings',['Turn on constellation lines','Say “turn on”, “turn off”, “enable”, “disable”, “show”, “hide” or “toggle” with a switch name. You can also say the name followed by “on” or “off”.']]
  ];
  function render(){
-  const q=fNorm(input.value.trim()),all=groups.concat([['Available switches',...options22().map(o=>[o.title,o.keys.slice(2).join(' · ')])]]);
+  const q=fNorm(input.value.trim()),all=groups.concat([['Buttons and fields',...controls27().filter(el=>!el.matches('input[type=checkbox]')).map(el=>[(el.matches('select,textarea,input:not([type=radio])')?'Set ':'Press ')+labels27(el)[0],el.matches('select')?'Choose a listed value':''])],['Available switches',...options22().map(o=>[o.title,o.keys.slice(2).join(' · ')])]]);
   list.replaceChildren();
   for(const [title,...items] of all){
    const found=items.filter(pair=>fNorm(title+' '+pair.join(' ')).includes(q));if(!found.length)continue;
@@ -25932,6 +26040,77 @@ function voiceIndex25(){
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',voiceIndex25,{once:true});else setTimeout(voiceIndex25,0);
 
+
+
+function resetOptions27(){
+ const keys=['ue-tex','ue-objsize-v1','ue-orbits-v1','ue-layout-v1','ue-obs','ue-dim','ue-feat','ue-idle','ue-picknames','ue-pinch','ue-holdlock','ue-grabscroll','ue-winscroll','ue-textsize','ue-tipbg','ue-tipclear','ue-sga','ue-sgalit','ue-phoneroll','ue-nightyear','ue-lfollow','ue-map9','ue-edgesnap','ue-sgdial','ue-sggate','ue-wx9','flightPanel23'];
+ try{
+  const prefix=typeof v2Settings==='undefined'?'':'map-v2:';
+  for(const k of Object.keys(localStorage))if(k.startsWith(prefix+'ue-ar9-')||k.startsWith(prefix)&&keys.includes(k.slice(prefix.length)))localStorage.removeItem(k)
+ }catch{}
+ window.history.replaceState(null,'',location.pathname);location.reload()
+}
+function labels27(el){
+ const names=[el.getAttribute('aria-label'),el.title,el.labels?.[0]?.textContent,
+  el.matches('button,summary,[role=button]')?el.textContent:null,el.placeholder,el.id?.replace(/([a-z])([A-Z])/g,'$1 $2')];
+ return [...new Set(names.filter(Boolean).map(x=>x.trim().replace(/\s+/g,' ')).filter(x=>x&&x.length<110))]
+}
+function controls27(){
+ return Array.from(document.querySelectorAll('button,summary,[role=button],input,select,textarea')).filter(el=>{
+  if(el.disabled||el.closest('[hidden],dialog:not([open]),#voiceList25,template,#feel9')||el.matches('input[type=file],input[type=password],input[type=hidden],input[type=submit]'))return false;
+  return labels27(el).length>0
+ })
+}
+function run27(s,say){
+ if(s==='take me back'||s==='previous view'||s==='last target'){if(!nav27.back())say('No previous view yet.');return true}
+ if(s==='reset'||s==='factory reset'){resetOptions27();return true}
+ if(/^(where is it|where is that|target position)$/.test(s)){
+  if(!selected){say('Choose an object first.');return true}
+  nav27.request(selected);center24();
+  const v=selected.skyV||selected.v||selected.u;
+  if(v&&state.mode==='sky'){const p=altAzOf(v);say((selected.name||'Target')+', '+Math.abs(p.alt).toFixed(1)+' degrees '+(p.alt<0?'below':'above')+' the horizon, azimuth '+Math.round(p.az)%360+' degrees.')}return true
+ }
+ if(/^(show|list|read) (options|controls|commands|voice commands)$/.test(s)){say('Say Press and a button name, turn on or off and a switch name, or Set followed by a setting, to, and its value. Say Take me back for your previous view, or Reset for default map settings.');return true}
+ if(/^(open|close) (settings|options|menu)$/.test(s)){
+  const on=s.startsWith('open');panel.classList.toggle('open',on);menuBtn.setAttribute('aria-expanded',String(on));
+  if(on)say('Settings. '+[...panel.querySelectorAll('details>summary')].slice(0,10).map(x=>x.textContent.trim()).join('. '));return true
+ }
+ if(s==='now'||s==='current time'){document.getElementById('cNow')?.click();return true}
+ if(s==='reset camera'&&Range14.active){Range14.camera27();return true}
+ if(/^(look|pan|tilt|turn) (up|down|left|right)$/.test(s)){
+  const d=s.split(' ')[1],dx=d==='left'?1:d==='right'?-1:0,dy=d==='up'?1:d==='down'?-1:0;
+  if(Range14.active)Range14.pan27(dx,dy);
+  else if(state.mode==='sky'){slew=null;state.yaw+=dx*state.fov*D2R*.22;state.pitch=clampN(state.pitch+dy*state.fov*D2R*.22,-PMAX,PMAX)}
+  else if(fly.follow){fly.az+=dx*.22;fly.el=clampN(fly.el+dy*.22,-1.55,1.55)}
+  else{fly.yaw+=dx*.22;fly.pitch=clampN(fly.pitch+dy*.22,-1.55,1.55)}
+  return true
+ }
+ const set=s.match(/^(?:set|change) (.+?) to (.+)$/),press=s.match(/^(?:press|tap|click|expand|collapse) (.+)$/);
+ if(!set&&!press)return false;
+ const key=norm26((set||press)[1]);
+ const candidates=controls27().filter(el=>el.matches(set?'input,select,textarea':'button,summary,[role=button],input[type=checkbox],input[type=radio]')&&labels27(el).some(n=>norm26(n)===key));
+ if(candidates.length!==1){say(candidates.length?'Several controls match. Use a more specific name.':'No matching control. Check Voice commands in Settings.');return true}
+ const el=candidates[0],name=labels27(el)[0];
+ if(/permission|allow access|connect glasses|my location|device location|upload|download|external|share|delete|erase|remove|clear history/i.test(name)){say('Use the phone to confirm '+name);return true}
+ if(!set){
+   if(el.matches('summary')&&/^(expand|collapse)/.test(s)){el.parentNode.open=s.startsWith('expand')}
+   else el.click();
+   return true
+ }
+ let v=set[2];
+ if(el.matches('select')){
+   const opt=Array.from(el.options).find(o=>!o.disabled&&(norm26(o.text)===norm26(v)||o.value===v));
+   if(!opt){say('Unknown choice for '+name);return true}v=opt.value
+ }else if(el.matches('input[type=checkbox],input[type=radio]')){
+   if(!/^(on|off)$/.test(v)){say('Choose on or off');return true}
+   if(el.checked!==(v==='on'))el.click();return true
+ }else if(el.matches('input[type=range],input[type=number]')){
+   v=v.replace(/\s*(%|percent|degrees)$/,'');if(!Number.isFinite(+v)){say('Use a number for '+name);return true}
+ }else if(el.type==='date'){
+   const ms=Date.parse(v);if(!isFinite(ms)){say('Please repeat the date');return true}v=new Date(ms).toISOString().slice(0,10)
+ }
+ el.value=v;for(const ev of ['input','change'])el.dispatchEvent(new Event(ev,{bubbles:true}));say(name+' '+el.value);return true
+}
 
 
 function commandZoom24(text){
@@ -25990,8 +26169,8 @@ function only23(on){if(on)window.edit23.secure();
  catchUI23()
 }
 
-if(/UniverseHeadView\/[56]\b/.test(navigator.userAgent)){
- if(navigator.userAgent.includes("UniverseHeadView/6"))document.body.classList.add("head23");
+if(/UniverseHeadView\/[567]\b/.test(navigator.userAgent)){
+ if(/UniverseHeadView\/[67]/.test(navigator.userAgent))document.body.classList.add("head23");
  const style=document.createElement('style');
  style.textContent='body.idle21>:not(#c):not(#bearing20),body.idle21 dialog,body.idle21 dialog::backdrop{transition:none!important;opacity:0!important;pointer-events:none!important}body.idle21 dialog.catch22[open],body.idle21 #a12[open]:has(canvas[aria-label*=relative]){opacity:1!important}body.idle21 .catch22>div,body.idle21 #a12:has(canvas[aria-label*=relative]) :is(header,nav,main>*:not(canvas)){visibility:hidden!important}#hide20,.mic20{display:none!important}';
  document.head.append(style);
@@ -26035,13 +26214,14 @@ if(/UniverseHeadView\/[56]\b/.test(navigator.userAgent)){
    read:()=>{
      if(selected!==prior||forced){
        prior=selected;forced=false;
-       if(selected){latest=describe(selected);pending=enabled?latest:''}
+       if(selected){latest=describe(selected);const below=nav27.position();if(below)latest=below.name+", "+below.label+". "+latest;pending=enabled?latest:''}
        else pending='';
      }
      const s=pending;pending='';return s;
    },
    command:text=>{
      const s=text.trim().toLowerCase().replace(/[.?!]+$/,'');
+     if(run27(s,t=>{pending=t;prior=selected;forced=false}))return;
      if(commandZoom24(s))return;
      if(/^(read|repeat|read again|read that|describe|tell me more)$/.test(s)){pending=latest||'Select an object first.';return}
      if(s==='reading off'){enabled=false;pending='';return}
@@ -26086,7 +26266,7 @@ if(/UniverseHeadView\/[56]\b/.test(navigator.userAgent)){
        }
        if(op!=='show'){say('No unique switch for '+name+'. Say the label in Settings.');return}
      }
-     const q=s.replace(/^(find|show me|show|select|search for|go to|locate|take me to|open|tell me about)\s+/,'').replace(/^the /,'').replace(/^star trek\b/i,'Star Trek').replace(/^star gate\b/i,'Stargate').replace(/^(hip|hipparcos) ([\d ,]+)$/i,(_,a,b)=>'HIP '+b.replace(/\D/g,''));
+     const q=s.replace(/^(where is|where's|where are|where can i find|track|find|show me|show|select|search for|go to|locate|take me to|open|tell me about)\s+/,'').replace(/^the /,'').replace(/^star trek\b/i,'Star Trek').replace(/^star gate\b/i,'Stargate').replace(/^(hip|hipparcos) ([\d ,]+)$/i,(_,a,b)=>'HIP '+b.replace(/\D/g,''));
      if(!q)return;
      const key=norm22(q);
      if(/^observe from |^city |^location /.test(key)){
@@ -26178,7 +26358,7 @@ function dot22(x,y,first){
   for(const o of ficAnch)if(ficOn(o))test(o,16)
  }
  if(best&&best.v){const p=proj(best.v);if(p)dist=Math.min(dist,Math.hypot(p.x-x,p.y-y))}
- for(const o of dots22)test(o,best?3:12);
+ if($('#sim27').checked)for(const o of dots22)test(o,best?3:12);
  return best
 }
 function speakFlight22(s,say){
@@ -26203,7 +26383,7 @@ function speakFlight22(s,say){
  const list=matches.length?matches:launches.filter(l=>norm(l.name).includes(q)||norm(launchHay(l)).includes(q));
  if(!list.length)return false;
  document.querySelector('#a12[open]')?.close();
- const run=l=>{if(Range14.active)Range14.end();findClose();setGallery(false);panel.classList.remove('open');Range14.start(l);say('Playing '+l.name)};
+ const run=l=>{nav27.snapshot();if(Range14.active)Range14.end();findClose();setGallery(false);panel.classList.remove('open');Range14.start(l);say('Playing '+l.name)};
  if(list.length===1||matches.length===1){run(list[0]);return true}
  return list.map(l=>({t:l.name+' '+l.date,go:()=>run(l),flight:true}))
 }
@@ -26278,7 +26458,8 @@ function findOpen(inp,pri){ if(inp&&inp.nodeType===1){ findX.inp=inp; findX.pri=
   findX.open=true; findList.classList.add('on'); findInp().setAttribute('aria-expanded','true'); findRender(); }
 function findClose(){ findX.open=false; findList.classList.remove('on'); const i=findInp(); if(i) i.setAttribute('aria-expanded','false'); }
 function findPick(i,voice22=false){ const r=findX.shown[i]; if(!r) return; findClose(); const inp=findInp(); if(inp.id==='findIn') inp.value=''; inp.blur();
-  nav20.reset();if(r.go) r.go(); else if(r.o){if(r.o.kind==='fic'){const all=original26.get(r.o);selectWork26(all.find(p=>norm26(p.n)===norm26(r.t))||all[0])}focus(r.o)}
+  nav27.snapshot();nav27.request(null);nav20.reset();if(r.go) r.go(); else if(r.o){if(r.o.kind==='fic'){const all=original26.get(r.o);selectWork26(all.find(p=>norm26(p.n)===norm26(r.t))||all[0])}focus(r.o)}
+  if(selected&&!Range14.active)nav27.request(selected);
   if(window.hands21&&selected&&!Range14.active)center24();else if(!voice22&&state.mode==="sky"&&(DIR9.glassesOn()||phone.on||XR9.presenting()))slew=null;
   if(innerWidth<=700||coarse){ panel.classList.remove('open'); menuBtn.setAttribute('aria-expanded',false); } }
 function findAct(d){ const rows=findList.querySelectorAll('.fr'); if(!rows.length) return;
@@ -31163,7 +31344,7 @@ function start(L){
  if(a==='end'||a==='list'){end();if(a==='list')document.getElementById('launchList14').click();return}
  if(a==='pause'){P.tick16=performance.now();if(t>=P.end-.001){seek(-12);P.speed16=1;rateIdx(1);clk.play=true}else clk.play=!clk.play;P.tick18?.(performance.now(),true)}
  if(a==='replay'){seek(-12);P.speed16=1;rateIdx(1);clk.play=true;P.started=performance.now()}
- if(a==='view'){if(P.space){seek(-12);P.speed16=1;rateIdx(1);clk.play=true}else{P.auto=false;switchView(true)}}
+ if(a==='view'){nav27.snapshot();nav27.fade(()=>{if(play===P){P.auto=false;switchView(!P.space)}})}
  if(a==='next'){const ev=[0,65,...P.events.map(e=>e[0]),P.end].filter(n=>n>t+.1&&n<=P.end).sort((a,b)=>a-b)[0];if(ev!=null)seek(ev);else seek(-12)}
  };
  if(hardware19[L.id]){
@@ -31183,9 +31364,9 @@ function seek(t){const P=play;P.tick16=performance.now();P.auto=true;clk.ms=P.L.
 function before(){
  if(!play)return;const P=play;
  if(P.speed16<0&&clk.ms<=P.L.t-12000){clk.ms=P.L.t-12000;clk.play=false;P.speed16=Math.abs(P.speed16)}
- if(P.speed16<0&&P.auto&&P.space&&clk.ms<P.L.t+65000)switchView(false);
+ if(P.speed16<0&&P.auto&&P.space&&clk.ms<P.L.t+65000&&!nav27.transitioning)nav27.fade(()=>{if(play===P&&P.auto&&clk.ms<P.L.t+65000)switchView(false)});
  if(clk.ms>=P.L.t+P.end*1000&&!(P.speed16<0&&clk.play)){clk.ms=P.L.t+P.end*1000;clk.play=false}
- if(P.auto&&clk.ms>=P.L.t+65000)switchView(true);
+ if(P.auto&&!P.space&&clk.ms>=P.L.t+65000&&!nav27.transitioning)nav27.fade(()=>{if(play===P&&P.auto&&clk.ms>=P.L.t+65000)switchView(true)});
 }
 function update(now){
  if(!play)return;
@@ -31285,7 +31466,7 @@ function update(now){
  field('#event14').textContent=done?(R?.first?'End of JPL track · '+new Date(clk.ms).toISOString().slice(0,10):P.known?'End of flight model · '+(L.fl.arrTxt||L.name):'Illustration complete · no trajectory data'):t<0?'Countdown · '+(P.auto?'Auto handoff at T+65 s':'Solar view'):ev?(ev[3]?'≈ ':'')+ev[1]:t<65?'Liftoff · automatic solar handoff at T+65 s':'Ascent';
  field('input[type=range]').value=t;field('select').value=String(Math.abs(P.speed16??RATES[clk.idx]));
  field('[data-r=pause]').textContent=done?'Restart':clk.play?'Pause':'Play';
- field('[data-r=view]').textContent=P.space?'Back to pad':'Solar view';
+ field('[data-r=view]').textContent=P.space?'Ground view':'Solar view';
 }
 function draw(){
  if(!play)return;
@@ -31301,7 +31482,7 @@ function afterModels(){
  suppress14(play);
  for(const q of [...lFlash,...lAsc,...lPath,lHeads,gFlash])q.visible=false;
 }
-return {view25:space=>{if(play){play.auto=false;switchView(space)}},zoom24:k=>{view16().look.identity();zoom16(k)},catalog,catch19,start,update,before,draw,end,afterModels,get active(){return play}};
+return {camera27:reset16,pan27:(x,y)=>view16().look.multiply(new T.Quaternion().setFromEuler(new T.Euler(y*.18,x*.18,0,"YXZ"))).normalize(),view25:space=>{if(play){play.auto=false;switchView(space)}},zoom24:k=>{view16().look.identity();zoom16(k)},catalog,catch19,start,update,before,draw,end,afterModels,get active(){return play}};
 })();
 
 
@@ -31436,7 +31617,7 @@ function beforeView12(){
  const lock=pair12, item=lock?.a||selected;
  if(!item)return null;
  const isShow=showItem12(item);
- const keep=isShow||lock&&!lock.b&&FKEYS.some(k=>state['fic_'+k])&&
+ const keep=isShow||(item===nav27.target||lock&&!lock.b)&&
  (item.kind==='body'&&item.key!=='earth'||['star','dso','con','gal','sys','gxy','exs','comet'].includes(item.kind));
  const saved=keep?{item,locked:!!lock,tip:tip.classList.contains('on'),show:isShow}:null;
  if(lock)release12();
@@ -31468,7 +31649,7 @@ function afterView12(saved){
  if(locked){pair12={a:item,mode:state.mode,show,host:body,backdrop:!body};bar12()}
  }
  if(saved.tip&&!locked)showTip(item);
- if(state.mode==='sky'&&item.v&&belowHz(item.v,0))toast('Still selected • below your horizon. Turn off Ground and hills to see it.');
+ if(state.mode==='sky'&&item.v&&belowHz(item.v,0))toast('Still selected · below your horizon');
 }
 function restoreShowLabels12(){
  const placed=placeLabels.placed||[];

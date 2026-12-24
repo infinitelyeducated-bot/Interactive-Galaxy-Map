@@ -63,3 +63,5 @@ Thanks to NASA Marshall’s Saturn team led by [Wernher von Braun](https://scien
 | Falcon Heavy | [SpaceX](https://new.spacex.com/vehicles/falcon-heavy) confirms 70 m by 12.2 m, 27 first-stage engines and one upper-stage engine. The side boosters separate from the center core. |
 
 These acknowledgements concern the real vehicles. The organizations and individuals cited have not certified the printable interpretations. Reference links credit factual research and confer no rights to logos, imagery or third-party artwork.
+
+Stage relief 28 • Universe Explorer original CAD reference collection and Meshy 7.5 Ultra generated surfaces. Bounded radial detail applied to archived vehicle stages. Illustrative exterior features, not engineering measurements. Flight data and hardware credits above.

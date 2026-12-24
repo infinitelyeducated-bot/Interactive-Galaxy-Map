@@ -21822,7 +21822,7 @@ function nightShader(m,sv){
 function applyTex(b,slot,tex,credit,src){
   try{ tex.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy()); }catch(err){}
   const m=b.mesh.material, std=!!m.isMeshStandardMaterial;
-  if(slot==='map'){ m.map=tex; b.credit=credit; realState[b.key]=src; }
+  if(slot==='map'){ if(b.key==='earth'&&src==='bundled'&&(m.map?.userData?.hd19||WXC.mapOrig?.userData?.hd19)){tex.dispose();return} m.map=tex; b.credit=credit; realState[b.key]=src; }
   else if(slot==='normal'&&std){ m.normalMap=tex; m.normalScale.set(0.8,0.8); }
   else if(slot==='night'&&std){ m.emissiveMap=tex; m.emissive.set(0xffd9a0); m.emissiveIntensity=1.3; nightShader(m); }
   else if(slot==='rough'&&std){ m.roughnessMap=tex; m.roughness=1; }
@@ -30226,6 +30226,15 @@ function ll2Add(rows){
     if(!history15[L.id]&&/^Falcon 9 Block 5/i.test(L.rocket)&&L.o==='s'&&LSITES[sk]){
       history15[L.id]={name:'Falcon 9',variant:'FT5',v:'Falcon 9/FT5',site:LSITES[sk],tag:'· refreshed feed',ll:r.id.slice(4),fresh:true};
     }
+    // Reuse only the two common stages. Do not attach the optional YZ-1S.
+    if(L.rocket==='Long March 2C'&&!vehicles15['Chang Zheng 2C/-']){
+      const base=vehicles15['Chang Zheng 2C/YZ-1S/-'];
+      if(base)vehicles15['Chang Zheng 2C/-']=[base[0],base[1].slice(0,2)];
+    }
+    const profile29={'Long March 2C':'Chang Zheng 2C/-','Long March 6A':'Chang Zheng 6A/-','Long March 8A':'Chang Zheng 8A/-','Long March 2D':'Chang Zheng 2D/-','Electron':'Electron/-','Starship V3':'Starship V3/-'}[L.rocket];
+    if(!history15[L.id]&&profile29&&vehicles15[profile29]&&LSITES[L.sk]){
+      history15[L.id]={name:profile29.split('/')[0],v:profile29,site:LSITES[L.sk],tag:'· estimated from vehicle family',ll:r.id.slice(4),fresh:true};
+    }
     L.craft=null; L.goes=L.dest!=='earth'&&L.o!=='x'; L.cruise=(CRUISE_D[L.dest]||0)*DAY; L.date=new Date(t).toISOString().slice(0,10);
     L.label=mkLabel(slabels,L.name,'launch',L,10,-9,4.2,false);
     launches.push(L); launchById[L.id]=L; n++;
@@ -30401,7 +30410,7 @@ function schedule(L){
  case 'falcon9':return [['s1','k',0,162],['s2','k',165,last]];
  case 'starship':return [['s1','m',0,155],['pay','m',160,last]];
  case 'proton':return series('p',['s1','s2','s3']);
- case 'r7':case 'soyuz':return [['boost','k',0,at('boost')],['core','k',0,Math.min(last,at('core'))],[f.rk==='soyuz'?'blokI':'blokE','k',at('core'),last]];
+ case 'r7':case 'soyuz':return [['boost','k',0,at('boost')],['core','k',0,Math.min(last,at('core'))],[f.rk==='soyuz'?'blokI':'blokE','k',at('core'),last]].filter(b=>b[3]>b[2]);
  case 'ariane5':return [['s1','h',-7,540],['srb','s',0,140],['s2','h',540,last]];
  case 'cz5b':return [['srb','k',0,173],['s1','h',0,last]];
  case 'atlas551':return [['srb','s',0,94],['s1','k',0,263],['s2','h',283,608],['s2','h',1920,2507],['s3','s',2557,2645]];
@@ -30423,12 +30432,19 @@ function jets(g){
  if((g.userData.key==='saturn5'&&st.id==='s2'&&re<.5)||(g.userData.key==='shuttle'&&st.id==='pay'&&re<1))continue;
  const mat=new T.ShaderMaterial({uniforms:{time:{value:0},spread:{value:0},outer:{value:new T.Color()},hot:{value:new T.Color()},strength:{value:1}},
  transparent:true,depthWrite:false,side:T.DoubleSide,blending:T.NormalBlending,
- vertexShader:`varying vec2 v;uniform float time,spread;
+ vertexShader:`#include <common>
+ #include <logdepthbuf_pars_vertex>
+ varying vec2 v;uniform float time,spread;
  void main(){v=uv;vec3 p=position;float t=1.-uv.y;
  float r=(1.+spread*t)*(1.-.43*t*t)*(1.+.08*sin(t*34.-time)*t+.06*sin(uv.x*31.416+t*13.+time)*t);
- p.xz*=r;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
- fragmentShader:`varying vec2 v;uniform vec3 hot,outer;uniform float time,strength;
- void main(){float t=1.-v.y;float wave=.5+.5*sin(44.*t-time*.25);
+ p.xz*=r;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+ #include <logdepthbuf_vertex>
+ }`,
+ fragmentShader:`#include <logdepthbuf_pars_fragment>
+ varying vec2 v;uniform vec3 hot,outer;uniform float time,strength;
+ void main(){
+ #include <logdepthbuf_fragment>
+ float t=1.-v.y;float wave=.5+.5*sin(44.*t-time*.25);
  float a=pow(1.-t,1.25)*strength*(.75+.22*wave+.03*sin(31.416*v.x+time));
  gl_FragColor=vec4(mix(hot,outer,smoothstep(.01,.42,t)),a);}`});
  const jet=new T.Mesh(plumeGeo,mat);jet.position.y=-len;jet.visible=false;jet.frustumCulled=false;bell.add(jet);
@@ -30444,7 +30460,7 @@ function fire(g,burn,t,h){
  if(play?.L.id==='apollo13'&&id==='s2'&&center&&t>=330.64)jet.visible=false;
  if(!jet.visible)continue;
  const [,code,start,end]=f,c=prop[code],u=jet.material.uniforms;
- const thick=Math.min(5,Math.max(0,h)/12),ramp=Math.min(1,(t-start)*2,(end-t)*3);
+ const thick=Math.min(5,Math.max(0,h)/12),ramp=Math.max(.12,Math.min(1,(t-start)*2,(end-t)*3));
  u.time.value=(t%500)*39+i++*1.17;u.spread.value=.56+thick;
  u.hot.value.set(c[2]);u.outer.value.set(c[1]);u.strength.value=c[3]*ramp/(1+thick*.15);
  jet.scale.set(re*1.72,re*(code==='s'?30:20)*(.97+.045*Math.sin(t*25+i))*ramp,re*1.72);
@@ -30505,7 +30521,9 @@ function free19(obj){obj.traverse(o=>{o.geometry?.dispose();if(o.material){for(c
 function flightParts28(L){
  if(hardware19[L.id])return hardware19[L.id];
  if(code14(L)==='falcon9')return hardware19.crewdragondemo2.slice(0,2);
- if(code14(L)==='starship' && /Flight [1-6]\b/i.test(L.name))return [['heavy','s1',0,0,71,9],['ship','pay',0,72.8,50,9]];
+ if(code14(L)==='saturn5')return hardware19.apollo11.slice(0,3);
+ if(code14(L)==='starship'&&history15[L.id]?.v==='Starship V3/-')return [['heavy','s1',0,0,72.3,9],['ship','pay',0,72.8,52.1,9]];
+ if(code14(L)==='starship' && /Flight (?:test )?[1-6]\b/i.test(L.name))return [['heavy','s1',0,0,71,9],['ship','pay',0,72.8,50,9]];
 }
 const eligible28=L=>flightParts28(L)||L.fl?.rk==='archive';
 let reliefRequest;
@@ -30520,7 +30538,8 @@ async function detailArchive(P,version){
   atlas=await reliefRequest
  }catch{reliefRequest=null;if(play===P)version.textContent='Original models';return}
  if(play!==P)return;
- const ids=atlas.models[history15[P.L.id]?.v]||[];
+ const family=history15[P.L.id]?.v;
+ const ids=family==='Chang Zheng 2C/-'?atlas.models['Chang Zheng 2C/YZ-1S/-'].slice(0,2):/^Falcon 9\/FT(?:4|3\/4)$/.test(family)?atlas.models['Falcon 9/FT3']:atlas.models[family]||[];
  let applied=0;
  for(const target of targets){
   const {i,r,h,cut}=target.userData.shell28;
@@ -30601,9 +30620,9 @@ async function upgrade19(P,version){
 
  if(['sic','falcon','sivb','ship','heavy'].includes(k))models19.flag(THREE,obj,w*.518,h*.7);
  });
- if(P.L.id==='apollo11')P.g.userData.stages.find(st=>st.id==='s2').obj[1]?.traverse(o=>{if(o.isMesh)o.layers.disable(0)});
+ if(code14(P.L)==='saturn5')P.g.userData.stages.find(st=>st.id==='s2').obj[1]?.traverse(o=>{if(o.isMesh)o.layers.disable(0)});
  P.cleanup19=()=>loaded.forEach(x=>free19(x.value));
- version.textContent='Meshy · '+parts.length+' parts';
+ version.textContent=(history15[P.L.id]?.v==='Starship V3/-'?'Scaled Starship proxy · ':'Meshy · ')+parts.length+' parts';
 }
 
 
@@ -30725,17 +30744,31 @@ function archivePlan(L,d){
  drops[id]=end+2;
  }
  if(f9){
- drops.s1=times['Stage 2 Separation']||drops.s1;
+ const firstId=hand?'s1':'unit0',cut=burn.find(b=>b[0]===firstId)?.[3]||0;
+ const split=times['Stage 2 Separation'];
+ if(split>=cut)drops[firstId]=split;
+ else if(split!=null){const event=ev.find(e=>e[1].startsWith('Stage 2 Separation'));if(event)event[1]='Reported separation conflicts with cutoff · visual separation delayed'}
  drops.nose=times['Fairing Separation']||185;
  for(let n=2;n<=6;n++){const a=times['SES-'+n],b=times['SECO-'+n];if(a&&b>a)burn.push([hand?'s2':'unit1','k',a,b])}
  }
- if(shuttle){drops.s1=516;delete drops.pay}
+ if(shuttle){drops.et=516;delete drops.pay}
  if(star)delete drops.pay;
  const ins=Math.max(180,clock||550),last=events.at(-1)?.[0]||0;
  const end=Math.max(ins+25,last,ins+(d.orbit&&!last?Math.round(2*Math.PI*Math.sqrt((6378+(d.orbit[0]+d.orbit[1])*.5)**3/398600)):0));
  const track=paths15[L.id],lunar=lunar15[L.id];
  const sep=Math.max(ins+3,last||ins+12);
  if(!hand)drops['unit'+(parts.length-1)]=sep;
+ if(hand==='falcon9'&&/Crew|Dragon|CRS-|Axiom|Polaris/i.test(L.name))delete drops.nose;
+ if(f9){
+ const id=hand?'s2':'unit1';
+ const cutoff=Math.max(ins,...burn.filter(b=>b[0]===id).map(b=>b[3]));
+ const deployment=events.find(([t,label])=>t>=cutoff&&/deploy|payload separation|spacecraft separation|dragon separation/i.test(label));
+ drops[id]=deployment?.[0]??Math.max(cutoff+2,sep);
+ }
+ for(const [stage,time] of Object.entries(drops)){
+ if(Number.isFinite(time)&&!ev.some(e=>e[0]===time&&/separat|deploy|jettison/i.test(e[1])))
+ ev.push([time,stage==='nose'?'Fairing release':(stage.startsWith('unit')?parts[+stage.slice(4)][1]:stage.toUpperCase())+' separation',null,1])
+ }
  if(!hand)drops.nose=times['Fairing Separation']||Math.min(245,ins*.68);
  const inc=d.orbit?.[2]||d.inc;
  const plan={rk:hand||'archive',archive:true,ev,ins,burn,drops,orb:d.orbit?.slice(0,2)||[190,210],inc,end,
@@ -30750,6 +30783,7 @@ function archiveFlight(L,base){
  if(!f)return null;
  const R=base||FLY.build(f,L.t,LSITES[L.sk],FLENV);
  if(f.archive)R.drops=f.drops;
+ if(L.id==='apollo11')Object.assign(flDrops(L,R),{sla:11723,s3:15423,s1:161.63,s2:548.22});
  let p=paths15[L.id];if(!p)return R;
  // Keep the launch model up through insertion. Rejoin sampled UT vectors in the Earth-equatorial frame.
  const start=Math.min(R.tIns,p.at(-1)[0]-1);
@@ -31151,7 +31185,7 @@ const drag16=new Map();
 const newCam16=()=>({orbit:new T.Quaternion(),look:new T.Quaternion(),zoom:1});
 const view16=()=>play.controls16||(play.controls16=newCam16());
 function reset16(){drag16.clear();if(play)play.controls16=newCam16()}
-function zoom16(k){const v=view16();v.zoom=Math.max(.27,Math.min(12000,v.zoom*k))}
+function zoom16(k){const v=view16();v.zoom=Math.max(.27,Math.min(48,v.zoom*k))}
 function orbit16(cam,aim){
  const v=view16(),radius=cam.position.distanceTo(aim);
  cam.quaternion.multiply(v.orbit);
@@ -31300,7 +31334,7 @@ function recordings18(P){
 function stage16(){
  const surface=document.createElement('div');
  surface.style.cssText='position:absolute;inset:0;z-index:-1;pointer-events:auto;touch-action:none;cursor:grab';
- surface.setAttribute('aria-label','Drag to orbit, right drag to look, scroll or pinch to zoom. Double click to reset.');
+ surface.setAttribute('aria-label','Drag to orbit, right drag for fine orbit, scroll or pinch to zoom. Double click to reset.');
  panel.prepend(surface);drag16.clear();
  surface.oncontextmenu=e=>e.preventDefault();
  surface.ondblclick=reset16;
@@ -31316,16 +31350,22 @@ function stage16(){
  const other=[...drag16].find(([id])=>id!==e.pointerId)[1];
  zoom16(Math.max(4,Math.hypot(old[0]-other[0],old[1]-other[1]))/Math.max(4,Math.hypot(x-other[0],y-other[1])));
  }else{
- const k=Math.PI/Math.max(300,Math.min(W,Hscreen14()));
- const q=old[2]?v.look:v.orbit;
- if(!old[2])v.look.identity();
+ const k=(old[2]?.35:1)*Math.PI/Math.max(300,Math.min(W,Hscreen14()));
+ const q=v.orbit;
+ v.look.identity();
  q.multiply(new T.Quaternion().setFromEuler(new T.Euler((old[1]-y)*k,(old[0]-x)*k,0,'YXZ'))).normalize();
  }
  drag16.set(e.pointerId,[x,y,old[2]]);
  };
  surface.onpointercancel=surface.onlostpointercapture=surface.onpointerup=e=>{drag16.delete(e.pointerId);surface.style.cursor='grab'};
- const reset=document.createElement('button');reset.textContent='Reset camera';reset.title='Drag to orbit · right or Shift drag to look · scroll or pinch to zoom';reset.onclick=reset16;
+ const reset=document.createElement('button');reset.textContent='Reset camera';reset.title='Drag to orbit · right or Shift drag for fine orbit · scroll or pinch to zoom';reset.onclick=reset16;
  field('[data-r=view]').after(reset);
+}
+function focus29(P){
+ const box=new T.Box3();
+ for(const st of P.g.userData.stages)for(const o of st.obj)
+ if(o.visible&&o.position.y===o.userData.base14&&o.userData.bounds14)box.union(o.userData.bounds14);
+ return box.isEmpty()?P.height*.46:(box.max.y+box.min.y)*.5
 }
 function ground(P,t,s){
  const {world,cam,root,height:H,site}=P;
@@ -31343,7 +31383,7 @@ function ground(P,t,s){
  const along=vec(eastM,0,-northM).normalize();
  root.quaternion.setFromUnitVectors(vec(0,1,0),vec(0,1,0).addScaledVector(along,Math.min(1.7,Math.pow(Math.max(0,t)/100,1.7))).normalize());
  cam.position.copy(p).add(vec(.55*H,Math.max(-.04*H,-h),H*1.72));
- const aim=p.clone().addScaledVector(vec(0,1,0).applyQuaternion(root.quaternion),H*.42);
+ const aim=p.clone().addScaledVector(vec(0,1,0).applyQuaternion(root.quaternion),focus29(P));
  cam.fov=Math.max(.025,2*Math.atan(H*1.09/cam.position.distanceTo(aim))/rad);
  cam.aspect=W/Hscreen14();cam.fov=innerWidth<610?56:50;cam.updateProjectionMatrix();cam.lookAt(aim);orbit16(cam,aim);
  if(cam.position.y<.5){
@@ -31474,7 +31514,7 @@ function start(L){
  const ref=record?.fresh?'https://thespacedevs.com/llapi':record?'https://planet4589.org/space/gcat/':L.fl?.url14|| (L.page?'https://en.wikipedia.org/wiki/'+encodeURIComponent(L.page.replaceAll(' ','_')):L.ll2?'https://thespacedevs.com/llapi':'https://en.wikipedia.org/wiki/Timeline_of_Solar_System_exploration');
  const approximate=P.estimated=!L.ll2&&!LAUNCHES.find(a=>a[0]===L.id)?.[9]||L.ll2&&!L.sk.startsWith('ll2:');
  panel.innerHTML=`<div class="plate tele"><div class="bar16"><div id="utc16" title="Drag to move · simulation time in UTC"></div>${tracks18(L).length?'<button id="open18" aria-expanded="false" title="Open recording from external publisher or YouTube">▶ Media</button>':''}<button id="home16" title="Reset panel" aria-label="Reset panel">↺</button><button id="fold16" aria-label="Toggle mission details" aria-expanded="true">−</button></div><div id="body16"><small id="phase14"></small><h2>${esc(decode(L.name))}</h2><div>${esc(decode(L.rocket||'Vehicle unlisted'))} · ${L.date}</div><div class="readout" id="clock14"></div><div id="prop14"></div>
- ${eligible28(L)?'<small id="model19">Loading detail…</small> · <a href="./maps/flight19/credits.txt" target="_blank" rel="noopener">Model credits</a><br>':''}${links15(L)}<details><summary>Camera controls, site &amp; sources</summary><p>Earth · <a target="_blank" rel="noopener" href="https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/">NASA Earth Observatory, Blue Marble Next Generation</a> · July 2004, resampled. Launch terrain · <a target="_blank" rel="noopener" href="https://cloudless.eox.at/">EOxCloudless by EOX IT Services GmbH</a> (contains modified Copernicus Sentinel data 2017), tiled and projected under <a target="_blank" rel="noopener" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Reference scenery with simulated cloud detail. It does not depict conditions on the day of flight.</p><p>Drag to orbit the craft. Right-drag or Shift-drag to look around. Scroll or pinch to zoom. Double-click to reset the view. Drag the UTC clock to move this panel.</p>
+ ${eligible28(L)?'<small id="model19">Loading detail…</small> · <a href="./maps/flight19/credits.txt" target="_blank" rel="noopener">Model credits</a><br>':''}${links15(L)}<details><summary>Camera controls, site &amp; sources</summary><p>Earth · <a target="_blank" rel="noopener" href="https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-topography-bathymetry/">NASA Earth Observatory, Blue Marble Next Generation</a> · July 2004, resampled. Launch terrain · <a target="_blank" rel="noopener" href="https://cloudless.eox.at/">EOxCloudless by EOX IT Services GmbH</a> (contains modified Copernicus Sentinel data 2017), tiled and projected under <a target="_blank" rel="noopener" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Reference scenery with simulated cloud detail. It does not depict conditions on the day of flight.</p><p>Drag to orbit the craft. Right-drag or Shift-drag for fine orbit around the active stage. Scroll or pinch to zoom. Double-click to reset the view. Drag the UTC clock to move this panel.</p>
  ${emblem16?'<label><input id="flag16" type="checkbox" style="width:auto" checked> Payload plaque · '+ROCKETS.FLAGNAME[emblem16]+'</label>':''}
  <p>Flags identify the launcher or the first listed mission partner. Added markings are illustrative. The UTC clock shows simulated time. Event precision varies by source.</p>
  ${({juno:'https://www.jpl.nasa.gov/news/press_kits/juno/science/',cassinihuygens:'https://science.nasa.gov/mission/cassini/spacecraft/cassini-orbiter/',perseveranceingenu:'https://www.jpl.nasa.gov/news/press_kits/mars_2020/launch/mission/spacecraft/getting_to_mars/'})[L.id]?'<a target="_blank" rel="noopener" href="'+({juno:'https://www.jpl.nasa.gov/news/press_kits/juno/science/',cassinihuygens:'https://science.nasa.gov/mission/cassini/spacecraft/cassini-orbiter/',perseveranceingenu:'https://www.jpl.nasa.gov/news/press_kits/mars_2020/launch/mission/spacecraft/getting_to_mars/'})[L.id]+'">NASA spacecraft reference ↗</a>':''}
@@ -31582,7 +31622,8 @@ function update(now){
  if(R){flScene(s.r,pos);flDir(s.dir||s.r,axis);flDir(s.r,r)}
  else{siteWorld(L.sk,pos,r);axis.copy(r);pos.addScaledVector(r,earth.disp*s.h/6378)}
  const side=vec().crossVectors(axis,r);if(side.lengthSq()<1e-6)side.crossVectors(axis,vec(0,1,0));if(side.lengthSq()<1e-6)side.set(1,0,0);side.normalize();
- const dist=Math.max(earth.disp*.11,pos.distanceTo(earth.pos)*.048,2e-7);
+ fcam.fov=innerWidth<610?56:50;fcam.aspect=W/Hscreen14();
+ const dist=Math.max(earth.disp*.18,pos.distanceTo(earth.pos)*.048,2e-7);
  const eye=pos.clone().addScaledVector(side,dist).addScaledVector(r,t<180?.015*dist:.22*dist);
  if(L.fl?.dep?.to==='moon'&&t>P.end*.75){
  const moon=bodyByKey.moon,back=pos.clone().sub(moon.pos);
@@ -31608,7 +31649,7 @@ function update(now){
  root.scale.setScalar(scale);
  for(const [m,n] of P.surfaces)m.bumpScale=n*scale;
  orientModel(root,pos,axis,r);
- const target=pos.clone().addScaledVector(axis,scale*size*.36);
+ const target=pos.clone().addScaledVector(axis,scale*focus29(P));
  g.position.y=0;
  if(free){
  if(hub!=null)g.position.y=-hub;else if(payload)g.position.y=-payload.y;
@@ -31624,7 +31665,18 @@ function update(now){
  // The vehicle is drawn in a separate pass at an exaggerated scale. Keep its
  // exact orbit camera while moving only the background camera clear of Earth.
  if(!P.shipCamera)P.shipCamera=new T.PerspectiveCamera();
- P.shipCamera.copy(fcam,false);
+ // Keep the close-up in metres relative to the craft. A depth buffer
+ // shared with astronomical distances loses precision around small engines.
+ const ship=P.shipCamera;
+ ship.copy(fcam,false);
+ ship.position.sub(pos).divideScalar(scale);
+ ship.near=Math.max(.005,ship.position.length()*.0001);
+ ship.far=Math.max(2000,ship.position.length()+P.height*12);
+ ship.updateProjectionMatrix();ship.updateMatrixWorld(true);
+ root.position.set(0,0,0);root.scale.setScalar(1);
+ P.key.position.sub(pos).divideScalar(scale);P.key.target.position.set(0,0,0);
+ for(const [m,n] of P.surfaces)m.bumpScale=n;
+ P.aim29=target.clone().sub(pos).divideScalar(scale);
  const radial=pos.clone().sub(earth.pos),altRadius=radial.length(),R0=earth.disp;
  if(R0>0&&altRadius>0){
  radial.divideScalar(altRadius);
@@ -31632,12 +31684,16 @@ function update(now){
  const sideways=delta.addScaledVector(radial,-along).length();
  // Slide over the near hemisphere instead of crossing the globe. Blend
  // into the free orbit beyond the limb, without resetting the drag.
- const safe=R0*1.014;
+ // Keep the backdrop far enough away that the lowest orbit does not
+ // magnify a handful of surface texels across the whole viewport.
+ const safe=R0*1.105;
  if(sideways<safe*1.5&&along<safe){
  const x=Math.min(1,Math.max(0,(sideways-safe)/(.5*safe)));
  const lift=(safe-along)*(1-x*x*(3-2*x));
  fcam.position.addScaledVector(radial,lift);
  }
+ const separation=fcam.position.distanceTo(earth.pos);
+ if(separation<safe)fcam.position.copy(earth.pos).addScaledVector(radial,safe);
  const clearance=fcam.position.distanceTo(earth.pos)-R0;
  fcam.near=Math.max(1e-11,Math.min(dist*.0005,clearance*.05));
  fcam.updateProjectionMatrix();fcam.updateMatrixWorld();
@@ -31672,7 +31728,7 @@ function afterModels(){
  suppress14(play);
  for(const q of [...lFlash,...lAsc,...lPath,lHeads,gFlash])q.visible=false;
 }
-return {camera27:reset16,pan27:(x,y)=>view16().look.multiply(new T.Quaternion().setFromEuler(new T.Euler(y*.18,x*.18,0,"YXZ"))).normalize(),view25:space=>{if(play){play.auto=false;switchView(space)}},zoom24:k=>{view16().look.identity();zoom16(k)},catalog,catch19,start,update,before,draw,end,afterModels,get active(){return play}};
+return {camera27:reset16,pan27:(x,y)=>view16().orbit.multiply(new T.Quaternion().setFromEuler(new T.Euler(y*.18,x*.18,0,"YXZ"))).normalize(),view25:space=>{if(play){play.auto=false;switchView(space)}},zoom24:k=>{view16().look.identity();zoom16(k)},catalog,catch19,start,update,before,draw,end,afterModels,get active(){return play}};
 })();
 
 

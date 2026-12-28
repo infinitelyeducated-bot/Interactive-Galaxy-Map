@@ -1,31 +1,31 @@
 {
  "active": {
-  "day": "2026-12-27",
-  "satellites": 15732,
+  "day": "2026-12-28",
+  "satellites": 15729,
   "source": "CelesTrak"
  },
  "cosmos-1408-debris": {
-  "day": "2026-12-27",
+  "day": "2026-12-28",
   "satellites": 2,
   "source": "CelesTrak"
  },
  "cosmos-2251-debris": {
-  "day": "2026-12-27",
+  "day": "2026-12-28",
   "satellites": 581,
   "source": "CelesTrak"
  },
  "fengyun-1c-debris": {
-  "day": "2026-12-27",
-  "satellites": 1992,
+  "day": "2026-12-28",
+  "satellites": 1993,
   "source": "CelesTrak"
  },
  "iridium-33-debris": {
-  "day": "2026-12-27",
-  "satellites": 109,
+  "day": "2026-12-28",
+  "satellites": 108,
   "source": "CelesTrak"
  },
  "stations": {
-  "day": "2026-12-27",
+  "day": "2026-12-28",
   "satellites": 11,
   "source": "CelesTrak"
  }

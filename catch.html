@@ -4,9 +4,19 @@
 body{margin:0;background:#041220;color:white;font:14px system-ui;overflow:hidden}canvas{display:block}
 section,footer{position:absolute;left:14px;border:1px solid #7dabc077;border-radius:15px;background:#041524e6;padding:12px;max-width:calc(100vw - 58px)}section{top:14px;pointer-events:none}section a{pointer-events:auto}footer{bottom:12px;left:50%;transform:translateX(-50%);width:580px}
 strong{font-size:19px}small,a{color:#bfe7ff}button,select{background:#143552;color:white;border:1px solid #669fc5;border-radius:8px;padding:7px;cursor:pointer}input{width:100%;accent-color:#75e5ff}#phase{color:#80ebff;font-weight:600;margin:5px 0}#hud{font-variant-numeric:tabular-nums}#controls{display:flex;gap:5px;flex-wrap:wrap}
+@media(pointer:coarse),(max-width:800px){
+ section,footer{box-sizing:border-box;max-width:calc(100vw - 8px);max-height:40dvh;overflow:auto;padding:8px;pointer-events:auto;overscroll-behavior:contain}
+ section{top:4px;left:4px;font-size:12px}footer{bottom:4px}
+ #name19,#phase,#hud,.grip30{touch-action:none;user-select:none;display:block}
+ #name19::before,.grip30::before{content:'⠿ ';color:#80ebff}
+ .grip30{font-size:12px;color:#bfe7ff;padding:4px}
+ #controls{flex-wrap:nowrap;overflow:auto}#controls>*{flex:none}
+ .holding30{outline:2px solid #72ffe2}
+}
+@media(pointer:fine) and (min-width:801px){.grip30{display:none}}
 </style>
 <section><strong id="name19">Starbase</strong><div id="phase">Loading flight hardware…</div><div id="hud"></div><small>Illustrative trajectory · approximate timing<br>Drag to orbit · scroll to zoom · <a id="source" target="_blank" rel="noopener">Flight report ↗</a><br>Models · Meshy · Earth · NASA<br>Illustrative coastal terrain and catch mechanism</small></section>
-<footer><input type="range" aria-label="Flight time" min="-5" max="410" step=".05" value="-5" id="time19"><div id="controls"><button id="play19">Play</button><select id="speed19" aria-label="Playback speed"><option>0.25</option><option>0.5</option><option>1</option><option>2</option><option selected>5</option><option>10</option><option>25</option></select>×<button data-t="-5">Launch</button><button data-t="149">Stage</button><button data-t="380">Return</button><button data-t="395">Catch</button><button id="reset">Reset view</button></div></footer>
+<footer><div class="grip30">Playback · hold to move</div><input type="range" aria-label="Flight time" min="-5" max="410" step=".05" value="-5" id="time19"><div id="controls"><button id="play19">Play</button><select id="speed19" aria-label="Playback speed"><option>0.25</option><option>0.5</option><option>1</option><option>2</option><option selected>5</option><option>10</option><option>25</option></select>×<button data-t="-5">Launch</button><button data-t="149">Stage</button><button data-t="380">Return</button><button data-t="395">Catch</button><button id="reset">Reset view</button></div></footer>
 <script src="./maps/flight19/three.min.js"></script><script src="./maps/flight19/GLTFLoader.js"></script><script src="./maps/flight19/OrbitControls.js"></script><script src="./maps/flight19/models.js"></script>
 <script>
 const T=THREE,$=id=>document.getElementById(id),n=Number(location.hash.slice(1))||5;
@@ -19,7 +29,7 @@ $('name19').textContent='Flight '+n+' · '+record[0]+' · '+record[1];$('source'
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(43,1,.2,900000),ren=new T.WebGLRenderer({antialias:true,logarithmicDepthBuffer:true});
 ren.setPixelRatio(Math.min(devicePixelRatio,1.7));ren.outputEncoding=T.sRGBEncoding;ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.78;document.body.prepend(ren.domElement);
 const ctl=new T.OrbitControls(cam,ren.domElement);ctl.enablePan=false;ctl.minDistance=11;ctl.maxDistance=400000;
-window.zoom24=k=>{cam.position.sub(ctl.target).multiplyScalar(k);ctl.target.set(0,0,0);ctl.update()};
+window.zoom24=k=>{if(Number.isFinite(k)&&k>0){cam.position.sub(ctl.target).multiplyScalar(k).add(ctl.target);ctl.update()}};
 function reset(){cam.position.set(108,41,198);ctl.target.set(0,0,0);ctl.update()}reset();$('reset').onclick=reset;
 onresize=()=>{ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()};onresize();
 scene.background=new T.Color();scene.fog=new T.FogExp2(0x93c6df,.00015);
@@ -91,6 +101,9 @@ function frame(now){
  scene.fog.density=.00016/(1+h/600);planet.visible=h>2800;lawn.visible=h<6500;
  $('phase').textContent=t<0?'Countdown':t<153?'Ascent':t<163?'Hot staging and flip':t<217?'Boostback burn':t<255?'Coast':t<389?'Atmospheric return':t<405?'Landing burn':'Captured by tower';
  $('time19').value=t;$('hud').textContent='T'+(t<0?'−':'+')+Math.floor(Math.abs(t)/60)+':'+(Math.abs(t)%60).toFixed(1).padStart(4,'0')+'  ·  '+(h>1000?(h/1000).toFixed(1)+' km':Math.round(h)+' m')+' above pad';
+ // Constrain the orbit at ground level and keep the booster centred.
+ const radius=Math.max(ctl.minDistance,cam.position.distanceTo(ctl.target));
+ ctl.maxPolarAngle=Math.acos(Math.max(-1,Math.min(0,(site.position.y+2)/radius)));
  ctl.update();
  const q=window.parent!==window&&document.referrer.startsWith(location.origin+'/')?parent.RayMap19?.rotation():null;
  if(q){const rest=cam.quaternion.clone();cam.quaternion.multiply(new T.Quaternion().fromArray(q));ren.render(scene,cam);cam.quaternion.copy(rest)}
@@ -102,4 +115,69 @@ Promise.all([models19.get(T,'heavy',71,9),models19.get(T,'ship',50,9),models19.g
  for(let i of [-1,1])box(booster,1.25,1.15,2.9,0xaab3be,0,64.7,i*4.9);
  requestAnimationFrame(frame)
 }).catch(e=>{$('phase').textContent='Model load failed · reload to retry';console.error(e)})
+
+// Touch layout for the standalone return viewer.
+;(()=>{
+ const clamp=(n,a,b)=>Math.max(a,Math.min(n,b));
+ for(const el of document.querySelectorAll('section,footer')){
+  const key='catch30-'+el.tagName,pts=new Map();
+  let tap,timeout,drag,layout,until=0;
+  try{layout=JSON.parse(localStorage.getItem(key))}catch{}
+  function render(){
+   if(!layout)return;
+   const style=el.style;
+   if(layout.w)style.width=Math.min(innerWidth-10,layout.w)+'px';
+   if(layout.h)style.height=Math.min(innerHeight-10,layout.h)+'px';
+   const k=Math.min(layout.k,(innerWidth-8)/el.offsetWidth,(innerHeight-8)/el.offsetHeight);
+   Object.assign(style,{transformOrigin:'0 0',transform:'none',scale:String(k),bottom:'auto',
+    left:4+layout.x*Math.max(0,innerWidth-8-el.offsetWidth*k)+'px',
+    top:4+layout.y*Math.max(0,innerHeight-8-el.offsetHeight*k)+'px'})
+  }
+  function start(){
+   const [a,b]=pts.values();if(!a)return;
+   drag={r:el.getBoundingClientRect(),k:parseFloat(el.style.scale)||1,w:el.offsetWidth,h:el.offsetHeight,x:a.x,y:a.y,dx:b?Math.abs(a.x-b.x):0,dy:b?Math.abs(a.y-b.y):0,scale:a.double};
+   el.classList.add('holding30');for(const id of pts.keys())try{el.setPointerCapture(id)}catch{}
+  }
+  el.addEventListener('pointerdown',e=>{
+   if(e.pointerType!=='touch'||e.target.closest('select,input,a,button')||pts.size>=2)return;
+   const x=e.clientX,y=e.clientY;
+   pts.set(e.pointerId,{x,y,double:tap&&e.timeStamp-tap.t<480&&Math.hypot(x-tap.x,y-tap.y)<35});
+   clearTimeout(timeout);if(drag)start();else timeout=setTimeout(start,pts.size===2||pts.get(e.pointerId).double?240:430)
+  });
+  el.addEventListener('pointermove',e=>{
+   const p=pts.get(e.pointerId);if(!p)return;
+   if(!drag){if(Math.hypot(p.x-e.clientX,p.y-e.clientY)>10){clearTimeout(timeout);pts.clear()}return}
+   p.x=e.clientX;p.y=e.clientY;
+   const [a,b]=pts.values(),d=drag,dx=a.x-d.x,dy=a.y-d.y;
+   let x=d.r.left,y=d.r.top,k=d.k;
+   layout??={};
+   if(b){
+    const dw=Math.abs(a.x-b.x)-d.dx,dh=Math.abs(a.y-b.y)-d.dy;
+    if(Math.abs(dw)>2)layout.w=clamp(d.w+dw/k,150,innerWidth-10);
+    if(Math.abs(dh)>2)layout.h=clamp(d.h+dh/k,58,innerHeight-10)
+   }else if(d.scale)k=clamp(k*Math.exp((Math.abs(dy)>Math.abs(dx)?-dy:dx)/230),.6,1.8);
+   else{x+=dx;y+=dy}
+   layout.k=k;layout.x=clamp((x-4)/Math.max(1,innerWidth-8-el.offsetWidth*k),0,1);layout.y=clamp((y-4)/Math.max(1,innerHeight-8-el.offsetHeight*k),0,1);render()
+  });
+  function end(e){
+   if(!pts.has(e.pointerId))return;
+   clearTimeout(timeout);tap=!drag&&e.type==='pointerup'?{x:e.clientX,y:e.clientY,t:e.timeStamp}:null;
+   pts.clear();el.classList.remove('holding30');
+   if(drag&&layout){
+    const r=el.getBoundingClientRect();
+    if(Math.min(r.left,innerWidth-r.right)<Math.min(r.top,innerHeight-r.bottom))layout.x=+(layout.x>.5);
+    else layout.y=+(layout.y>.5);
+    render();try{localStorage.setItem(key,JSON.stringify(layout))}catch{}
+    until=performance.now()+250
+   }
+   drag=null
+  }
+  el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end);
+  el.addEventListener('click',e=>{if(performance.now()<until)e.preventDefault()},true);
+  $('reset').addEventListener('click',()=>{layout=null;el.removeAttribute('style');try{localStorage.removeItem(key)}catch{}});
+  window.addEventListener('resize',render);render()
+ }
+})();
+
+
 </script></html>

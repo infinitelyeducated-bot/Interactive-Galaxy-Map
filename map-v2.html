@@ -21178,86 +21178,145 @@ window.edit23=(()=>{
  const hint=document.createElement('div');hint.id='editHint23';document.body.append(hint);
  const stop=e=>{if(e.cancelable)e.preventDefault();e.stopImmediatePropagation()};
  const cancel=()=>{clearTimeout(timer);hold=null};
- const gesture=()=>{
-  const [a,b]=points.values();if(!a)return null;
-  return b?{x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))}:{x:a.x,y:a.y,d:0}
- };
- function remember(){const el=active;if(!el)return;
-  const r=el.getBoundingClientRect();
-  base={r,g:gesture(),s:el===tip?winScale('tip'):parseFloat(el.style.scale)||1}
+ const selector='#hud,#menuBtn,#panel,#modes,#clock,#zoom,#gallery,#tip,#range14 .tele,#range14 .deck';
+ const flight=el=>el.matches('#range14 .tele,#range14 .deck');
+ const storageKey=el=>el.matches('.deck')?'flightDeck30':'flightPanel23';
+ css.textContent+=`
+ @media(pointer:coarse),(max-width:900px){
+ #event14,#panel .ph,#gallery .gh,#gallery .grip,#utc16,#size16,#tipM,#hud,#menuBtn,#clock,#modes,#zoom,#range14 .deck .keys button,#panel h2,#panel h3,#gallery h2,.grab{touch-action:none;user-select:none;-webkit-user-select:none}
+ #range14 .tele,#range14 .deck,#panel,#tip,#gallery{overscroll-behavior:contain}
+ #range14 .deck{touch-action:pan-x}
+ #range14 #event14{display:block;min-height:20px;padding-top:4px;cursor:grab}
+ #range14 #event14::before,#panel .ph::before{content:'⠿';color:#80e8db;margin-right:6px}
+ #range14 .deck .keys button,#range14 .deck select,#range14 .bar16 button{min-height:34px;min-width:34px}
+ #range14 .bar16{flex-wrap:wrap}
+ #range14 #utc16{min-width:106px}
+ #range14 .tele.resize30:not(.fold16){overflow:auto!important}
+ #range14 .deck.resize30 .keys{overflow:auto}
+
+ #editHint23{max-width:88vw;font-size:13px}
  }
- function put(x,y,s){
-  const el=active;if(!el)return;
-  const w=el.offsetWidth||1,h=el.offsetHeight||1;
-  const flight=el.matches('#range14 .tele'),edge=flight?document.querySelector('#range14 .deck').getBoundingClientRect().left-4:innerWidth;
-  const limit=Math.min(2.2,edge/w,innerHeight/h);
-  s=Math.min(limit,Math.max(.6,s));
-  x=clampN(x,0,Math.max(0,edge-w*s));y=clampN(y,0,Math.max(0,innerHeight-h*s));
-  if(flight){Object.assign(el.style,{transformOrigin:'0 0',scale:String(s),left:x+'px',top:y+'px',right:'auto',bottom:'auto'});}
-  else if(el===tip){
-   layout.tip={...layout.tip,s,p:[x/Math.max(1,innerWidth-w*s),y/Math.max(1,innerHeight-80)]};tipPinApply()
-  }else{
-   layout[el.id]={...layout[el.id],s,x:x/Math.max(1,innerWidth-w*s),y:y/Math.max(1,innerHeight-h*s),touch23:true};applyPos(el.id)
+ .resize30:not(.fold16){box-sizing:border-box!important;min-width:0!important;min-height:0!important;max-width:calc(100vw - 8px)!important;max-height:calc(100dvh - 8px)!important;overflow:auto!important}
+ .resize30.fold16{height:auto!important}
+ `;
+ let mode='',tap=null,suppressedPanel=null;
+ const size=(el,w,h)=>{
+  if(!w&&!h)return;
+  el.classList.add('resize30');if(w)el.dataset.width30='1';if(h)el.dataset.height30='1';
+  if(w)el.style.setProperty('width',clampN(w,Math.min(140,el.offsetWidth||140),innerWidth-8)+'px','important');
+  if(h)el.style.setProperty('height',clampN(h,Math.min(68,el.offsetHeight||68),innerHeight-8)+'px','important')
+ };
+ function restore(el){
+  let record;
+  if(flight(el)){
+   try{record=JSON.parse(v2Settings.getItem(storageKey(el)))}catch{}
+   if(Array.isArray(record))record={x:parseFloat(record[0])/Math.max(1,innerWidth-el.offsetWidth*record[2]),y:parseFloat(record[1])/Math.max(1,innerHeight-el.offsetHeight*record[2]),s:+record[2]};
+  }else record=layout[el.id];
+  if(!record)return;
+  size(el,record.w30,record.h30);
+  if(!flight(el))return;
+  const s=Math.min(record.s||1,(innerWidth-8)/Math.max(1,el.offsetWidth),(innerHeight-8)/Math.max(1,el.offsetHeight));
+  Object.assign(el.style,{transform:'none',transformOrigin:'0 0',scale:String(s),right:'auto',bottom:'auto',
+   left:4+clampN(record.x||0,0,1)*Math.max(0,innerWidth-8-el.offsetWidth*s)+'px',
+   top:4+clampN(record.y||0,0,1)*Math.max(0,innerHeight-8-el.offsetHeight*s)+'px'})
+ }
+ function gesture(){
+  const [a,b]=points.values();
+  return b?{x:(a.x+b.x)/2,y:(a.y+b.y)/2,w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)}:a&&{x:a.x,y:a.y}
+ }
+ function remember(){
+  const el=active;base={r:el.getBoundingClientRect(),w:el.offsetWidth,h:el.offsetHeight,g:gesture(),s:el===tip?winScale('tip'):parseFloat(el.style.scale)||1}
+ }
+ function put(x,y,s,snap=false){
+  const el=active,w=el.offsetWidth||1,h=el.offsetHeight||1;
+  s=Math.min(1.8,(innerWidth-8)/w,(innerHeight-8)/h,Math.max(.6,s));
+  const mx=Math.max(0,innerWidth-w*s-8),my=Math.max(0,innerHeight-h*s-8);
+  x=clampN(x,4,4+mx);y=clampN(y,4,4+my);
+  if(snap){
+   const a=Math.min(x-4,4+mx-x),b=Math.min(y-4,4+my-y);
+   if(a<=b||a<25)x=x<4+mx/2?4:4+mx;
+   if(b<a||b<25)y=y<4+my/2?4:4+my;
+   if(flight(el)){
+    const other=document.querySelector(el.matches('.tele')?'#range14 .deck':'#range14 .tele')?.getBoundingClientRect();
+    if(other&&x<other.right&&x+w*s>other.left&&y<other.bottom&&y+h*s>other.top){
+     if(other.top>=h*s+8)y=4;
+     else if(innerHeight-other.bottom>=h*s+8)y=4+my;
+     else if(other.left>=w*s+8)x=4;
+     else if(innerWidth-other.right>=w*s+8)x=4+mx
+    }
+   }
   }
-  hint.textContent='Move · Pinch '+Math.round(s*100)+'% · Double tap to secure';
+  const rec={s,x:(x-4)/Math.max(1,mx),y:(y-4)/Math.max(1,my)};
+  if(el.classList.contains('resize30'))Object.assign(rec,{w30:el.dataset.width30?w:undefined,h30:el.dataset.height30?h:undefined});
+  if(flight(el)){
+   Object.assign(el.style,{transform:'none',transformOrigin:'0 0',scale:String(s),left:x+'px',top:y+'px',right:'auto',bottom:'auto'});
+   if(snap)try{v2Settings.setItem(storageKey(el),JSON.stringify(rec))}catch{}
+  }else if(el===tip){
+   layout.tip={...layout.tip,...rec,p:[x/Math.max(1,innerWidth-w*s),y/Math.max(1,innerHeight-80)]};tipPinApply()
+  }else{
+   layout[el.id]={...layout[el.id],...rec,x:x/Math.max(1,innerWidth-w*s),y:y/Math.max(1,innerHeight-h*s),touch23:true};applyPos(el.id)
+  }
+  hint.textContent=(mode==='size'?Math.round(w*s)+' × '+Math.round(h*s):mode==='scale'?'Scale '+Math.round(s*100)+'%':'Move panel')+' · Release to save'
  }
  function secure(){
-  if(!active)return false;
-  const el=active;active=null;cancel();points.clear();lastTap=0;
-  el.classList.remove('edit23');document.body.classList.remove('adjust23');
-  suppress=performance.now()+400;
-  if(el.matches('#range14 .tele')){
-    try{v2Settings.setItem('flightPanel23',JSON.stringify([el.style.left,el.style.top,el.style.scale]))}catch{}
-  }else{saveLayout();ovlTick()}
-  return true
+  cancel();points.clear();if(!active)return false;
+  const el=active,r=el.getBoundingClientRect();
+  if(el.isConnected)put(r.left,r.top,el===tip?winScale('tip'):parseFloat(el.style.scale)||1,true);
+  IDLE.down=false;idleWake();active=null;tap=null;el.classList.remove('edit23');document.body.classList.remove('adjust23');
+  suppressedPanel=el;suppress=performance.now()+310;
+  if(!flight(el)){saveLayout();ovlTick()}return true
  }
  function begin(){
   if(!hold||!hold.el.isConnected||document.body.classList.contains('mic23'))return;
-  const {el,id,x,y}=hold;cancel();active=el;points.set(id,{x,y,moved:true});
-  const r=el.getBoundingClientRect();
-  el.classList.add('edit23');document.body.classList.add('adjust23');el.style.translate='';
-  if(el!==tip&&!el.matches('#range14 .tele'))detach(el);
-  put(r.left,r.top,el===tip?winScale('tip'):parseFloat(el.style.scale)||1);
-  remember();try{el.setPointerCapture(id)}catch{}
+  if(typeof grabEnd==='function')for(const pointerId of points.keys())grabEnd({pointerId});
+  active=hold.el;mode=points.size>1?'size':hold.double?'scale':'move';cancel();
+  const r=active.getBoundingClientRect();
+  active.classList.add('edit23');document.body.classList.add('adjust23');active.style.translate='';
+  if(active!==tip&&!flight(active))detach(active);
+  for(const id of points.keys())try{active.setPointerCapture(id)}catch{}
+  put(r.left,r.top,active===tip?winScale('tip'):parseFloat(active.style.scale)||1);remember()
  }
  function pointer(e){
   if(e.pointerType!=='touch')return;
-  const x=e.clientX,y=e.clientY,id=e.pointerId;
-  if(!active){
-   if(e.type==='pointerdown'){
-    cancel();if(!e.isPrimary||typeof MOVABLE==='undefined'||document.body.classList.contains('mic23'))return;
-    const el=e.target.closest(MOVABLE.map(k=>'#'+k).join(',')+',#tip,#range14 .tele');
-    if(!el||e.target.closest('input,textarea,select,canvas,video,audio'))return;
-    hold={el,id,x,y};timer=setTimeout(begin,3000);
-    if(e.target.closest('#utc16,#size16,#tipM,.grab'))stop(e)
-   }else if(hold&&hold.id===id&&(e.type!=='pointermove'||Math.hypot(x-hold.x,y-hold.y)>10))cancel();
+  const x=e.clientX,y=e.clientY,id=e.pointerId,now=e.timeStamp;
+  if(e.type==='pointerdown'){
+   const el=e.target.closest(selector);
+   if(!el||e.target.closest('input,textarea,select,canvas,video,audio,a,[contenteditable]')||document.body.classList.contains('mic23'))return;
+   if((active||hold?.el||el)!==el||points.size>=2)return;
+   points.set(id,{x,y});
+   if(active){stop(e);mode='size';try{active.setPointerCapture(id)}catch{}remember();return}
+   const double=tap?.el===el&&now-tap.t<480&&Math.hypot(x-tap.x,y-tap.y)<36;
+   cancel();hold={el,x,y,id,t:now,double};timer=setTimeout(begin,points.size===2?250:double?240:430);
+   if(e.target.closest('#event14,#utc16,#size16,#tipM,.grab'))stop(e);
    return
   }
-  stop(e);
-  if(!active.isConnected){secure();return}
-  if(e.type==='pointerdown'){
-   points.set(id,{x,y,x0:x,y0:y,t:performance.now()});if(points.size>1){for(const p of points.values())p.moved=true;lastTap=0}
-   try{active.setPointerCapture(id)}catch{}remember();return
-  }
   const p=points.get(id);if(!p)return;
-  if(e.type==='pointermove'){
-    p.x=x;p.y=y;if(Math.hypot(x-p.x0,y-p.y0)>7)p.moved=true;
-    const g=gesture(),k=base.g.d?g.d/base.g.d:1;
-    put(g.x-(base.g.x-base.r.left)*k,g.y-(base.g.y-base.r.top)*k,base.s*k);
-  }else{
-   points.delete(id);
-   const now=performance.now();
-   if(e.type==='pointerup'&&!p.moved&&now-p.t<350){
-    if(lastTap&&now-lastTap<400){secure();return}lastTap=now
-   }else lastTap=0;
-   remember();
+  if(!active){
+   if(e.type==='pointermove'&&Math.hypot(x-p.x,y-p.y)<10)return;
+   tap=e.type==='pointerup'&&hold&&points.size===1&&now-hold.t<300?{el:hold.el,x,y,t:now}:null;
+   points.clear();cancel();return
   }
+  stop(e);
+  if(e.type!=='pointermove'||!active.isConnected){secure();return}
+  p.x=x;p.y=y;
+  const g=gesture(),dx=g.x-base.g.x,dy=g.y-base.g.y;
+  if(mode==='size'){
+   const dw=g.w-base.g.w,dh=g.h-base.g.h;
+   size(active,Math.abs(dw)>2&&Math.abs(dw)>=Math.abs(dh)*.55?base.w+dw/base.s:0,Math.abs(dh)>2&&Math.abs(dh)>=Math.abs(dw)*.55?base.h+dh/base.s:0);
+   put(base.r.left+(base.w-active.offsetWidth)*base.s/2,base.r.top+(base.h-active.offsetHeight)*base.s/2,base.s)
+  }else if(mode==='scale'){
+   const k=Math.exp((Math.abs(dy)>Math.abs(dx)?-dy:dx)/230);
+   put(base.g.x-(base.g.x-base.r.left)*k,base.g.y-(base.g.y-base.r.top)*k,base.s*k)
+  }else put(base.r.left+dx,base.r.top+dy,base.s)
  }
+ window.addEventListener('resize',()=>{secure();requestAnimationFrame(()=>document.querySelectorAll('#range14 .tele,#range14 .deck').forEach(restore))});
+
+
  for(const type of ['pointerdown','pointermove','pointerup','pointercancel'])window.addEventListener(type,pointer,{capture:true,passive:false});
  window.addEventListener('contextmenu',e=>{if(hold||active)stop(e)},true);
- window.addEventListener('click',e=>{if(active||performance.now()<suppress)stop(e)},true);
+ window.addEventListener('click',e=>{if(active||(performance.now()<suppress&&suppressedPanel?.contains(e.target)))stop(e)},true);
  window.addEventListener('blur',()=>{cancel();secure()});
- return {secure,get active(){return !!active},get el(){return active}};
+ return {secure,restore,get active(){return !!active},get el(){return active}};
 })();
 
 const nav20=(()=>{
@@ -23364,10 +23423,12 @@ function detach(el){
 function applyPos(id){
   const el=$('#'+id), p=layout[id];
   if(!p||(id==='gallery'&&phoneish()&&!p.touch23)){
+    el.classList.remove('resize30');
     for(const k of ['position','left','top','right','bottom','transform','margin','width','height','scale','transformOrigin']) el.style[k]='';
     if(id==='modes'||id==='clock'){ if(el.parentNode!==dock){ if(id==='modes') dock.insertBefore(el,dock.firstChild); else dock.appendChild(el); } }
     return;
   }
+  if(p?.w30||p?.h30)window.edit23.restore(el);
   if(!isShown(el)) return;                         // the phone menu panel while it is closed
   if(el.parentNode===dock||!el.style.left) detach(el);
   if(el.style.width) el.style.width=Math.min(parseFloat(el.style.width),innerWidth-16)+'px';
@@ -26173,7 +26234,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 
 
 function resetOptions27(){
- const keys=['ue-focus8','ue-tex','ue-objsize-v1','ue-orbits-v1','ue-layout-v1','ue-obs','ue-dim','ue-feat','ue-idle','ue-picknames','ue-pinch','ue-holdlock','ue-grabscroll','ue-winscroll','ue-textsize','ue-tipbg','ue-tipclear','ue-sga','ue-sgalit','ue-phoneroll','ue-nightyear','ue-lfollow','ue-map9','ue-edgesnap','ue-sgdial','ue-sggate','ue-wx9','flightPanel23'];
+ const keys=['ue-focus8','ue-tex','ue-objsize-v1','ue-orbits-v1','ue-layout-v1','ue-obs','ue-dim','ue-feat','ue-idle','ue-picknames','ue-pinch','ue-holdlock','ue-grabscroll','ue-winscroll','ue-textsize','ue-tipbg','ue-tipclear','ue-sga','ue-sgalit','ue-phoneroll','ue-nightyear','ue-lfollow','ue-map9','ue-edgesnap','ue-sgdial','ue-sggate','ue-wx9','flightPanel23','flightDeck30'];
  try{
   const prefix=typeof v2Settings==='undefined'?'':'map-v2:';
   for(const k of Object.keys(localStorage))if(k.startsWith(prefix+'ue-ar9-')||k.startsWith(prefix)&&keys.includes(k.slice(prefix.length)))localStorage.removeItem(k)
@@ -26258,6 +26319,7 @@ function commandZoom24(text){
 function catchDoc23(){return document.querySelector('.catch22[open] iframe')?.contentDocument}
 function catchUI23(){
  const c=catchDoc23();if(!c)return;
+ if(!c.bound31){c.bound31=true;for(const ev of ['pointerdown','pointermove','wheel','keydown','pointerup','pointercancel'])c.addEventListener(ev,()=>{if(ev==='pointerdown')IDLE.down=true;if(ev==='pointerup'||ev==='pointercancel')IDLE.down=false;idleWake()},{capture:true,passive:true})}
  for(const node of c.querySelectorAll('footer,section'))node.style.visibility=document.body.matches('.idle21,.mic23')?'hidden':'';
 }
 function playing23(){const c=catchDoc23();return c?c.querySelector('#play19')?.textContent==='Pause':clk.play}
@@ -26343,7 +26405,7 @@ if(/UniverseHeadView\/[567]\b/.test(navigator.userAgent)){
  window.hands21={time:time23,playing:playing23,voiceOnly:only23,
    announce:text=>{if(enabled)pending=text},
 
-   idle:on=>{if(on&&(window.edit23.active||document.querySelector('#voiceList25[open]')))return;document.body.classList.toggle('idle21',on);const c=document.querySelector('.catch22 iframe')?.contentDocument;if(c)for(const n of c.querySelectorAll('section,footer'))n.style.visibility=on||document.body.classList.contains('mic23')?'hidden':'';if(!on){idleWake();document.body.classList.remove('clear20')}},
+   idle:on=>{if(on)idleTick();else{idleWake();document.body.classList.remove('clear20')}},
    read:()=>{
      if(selected!==prior||forced){
        prior=selected;forced=false;
@@ -27061,20 +27123,60 @@ SKY2.occ={OCCS,occSkyHidden,OCC,occBuild,occHidden,slabels};
 /* ---------- Menus step aside when you are just looking (v9.3) ----------
    After a set time with no mouse, touch, wheel or key, the menus, buttons and panels fade out, leaving the view and its names.
    Any touch, click, key, wheel or mouse move brings them straight back. They stay while you type in a box, while a tour
-   caption is up, or while a button is held. Settings > Navigate sets the time (15 s to start; 0 keeps them always). */
+   caption is up, or while a button is held. Settings > Navigate sets the time (2 s on mobile, 13 s on desktop, 0 keeps controls visible). */
 const IDLE_KEY='ue-idle';
-const IDLE={ secs:15, last:performance.now(), on:false, down:false };
+const IDLE={ secs:(coarse||innerWidth<=810||/UniverseHeadView/.test(navigator.userAgent))?2:13, last:performance.now(), on:false, down:false };
 try{ const v=v2Settings.getItem(IDLE_KEY); if(v!=null&&v!==''&&isFinite(+v)) IDLE.secs=Math.max(0,Math.min(300,+v)); }catch(e){}
 { const st=document.createElement('style'); st.textContent=`
 body .glass,#gbar,#cLch{transition:opacity .45s ease}
-body.ui-idle .glass:not(#err):not(#toast),body.ui-idle #gbar,body.ui-idle #cLch{opacity:0!important}
+.sliding31,.sliding31 *{pointer-events:none!important}.parked31{opacity:0!important}
+ body.ui-idle :is(.glass:not(#err):not(#toast),#gbar,#cLch,#range14 .tele,#range14 .deck):not(.sliding31){visibility:hidden!important}
+ #idleVal{color:#8ee9d9}
+ #idleNote{line-height:1.5}
 #idleRow{display:flex;align-items:center;gap:8px} #idleRow input{flex:1} #idleVal{min-width:54px;text-align:right;font-variant-numeric:tabular-nums}`;
   document.head.appendChild(st); }
-function idleWake(){ IDLE.last=performance.now(); if(IDLE.on){ IDLE.on=false; document.body.classList.remove('ui-idle'); } }
+const slides31=new Map();
+function slide31(hide){
+ if(!hide){
+  for(const [el,anim] of slides31){
+   el.classList.remove('sliding31','parked31');
+   if(anim){
+    const from={translate:getComputedStyle(el).translate,opacity:getComputedStyle(el).opacity};
+    anim.cancel();
+    el.animate([from,{translate:getComputedStyle(el).translate,opacity:getComputedStyle(el).opacity}],{id:'slide31',duration:160,easing:'ease-out'});
+   }
+   else el.style.removeProperty('visibility')
+  }
+  slides31.clear();return
+ }
+ const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+ const list=[...document.querySelectorAll(IDLE_SEL)];
+ const frame=document.querySelector('.catch22 iframe')?.contentDocument;
+ if(frame)list.push(...frame.querySelectorAll('footer,section'));
+ for(const el of list)for(const anim of el.getAnimations())if(anim.id==='slide31')anim.cancel();
+ const items=list.filter(el=>el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden').map(el=>[el,el.getBoundingClientRect()]);
+ for(const [el,r] of items){
+  const win=el.ownerDocument.defaultView;
+  const [x,y]=[[-r.right-32,0],[win.innerWidth-r.left+32,0],[0,-r.bottom-32],[0,win.innerHeight-r.top+32]].sort((a,b)=>Math.hypot(...a)-Math.hypot(...b))[0];
+  for(const anim of el.getAnimations())if(anim.id==='slide31')anim.cancel();
+  el.classList.add('sliding31');
+  let anim=null;
+  if(!reduced&&el.animate){
+   anim=el.animate([{translate:getComputedStyle(el).translate||'none',opacity:getComputedStyle(el).opacity},{translate:x+'px '+y+'px',opacity:0}],{id:'slide31',duration:250,easing:'cubic-bezier(.25,.7,.3,1)',fill:'both'});
+  }else el.style.setProperty('visibility','hidden','important');
+  slides31.set(el,anim);
+  if(anim)setTimeout(()=>{if(slides31.get(el)===anim)el.classList.add('parked31')},320)
+ }
+}
+function idleWake(){
+ IDLE.last=performance.now();
+ if(IDLE.on){IDLE.on=false;document.body.classList.remove('ui-idle');slide31(false)}
+}
 function idleBlocked(){
   const a=document.activeElement, tag=a&&a.tagName;
   if(tag==='TEXTAREA'||tag==='SELECT'||(tag==='INPUT'&&a.type!=='range'&&a.type!=='checkbox'&&a.type!=='button')) return true;
-  if(IDLE.down) return true;
+  if(IDLE.down||window.edit23?.active||document.body.matches('.editing,.mic23,.clear20')||document.querySelector('dialog[open]:not(.catch22),#panel.open,#gallery.open'))return true;
+  if(a?.matches('button:focus-visible,[contenteditable=true]'))return true;
   if(typeof gbarMode!=='undefined'&&gbarMode==='tour'&&typeof TOUR!=='undefined'&&TOUR.on) return true;
   const fl=document.getElementById('findList'); if(fl&&!fl.hidden&&fl.classList.contains('on')) return true;
   return false;
@@ -27082,26 +27184,26 @@ function idleBlocked(){
 function idleTick(){
   if(!IDLE.secs||IDLE.on) return;
   if(idleBlocked()){ IDLE.last=performance.now(); return; }
-  if(performance.now()-IDLE.last>IDLE.secs*1000){ IDLE.on=true; document.body.classList.add('ui-idle'); }
+  if(performance.now()-IDLE.last>IDLE.secs*1000){ IDLE.on=true; slide31(true);document.body.classList.add('ui-idle'); }
 }
 for(const ev of ['pointermove','mousemove','wheel','keydown','touchstart','touchmove','focusin'])
   window.addEventListener(ev,idleWake,{capture:true,passive:true});
 // While the menus are faded out they still sit where they were, so a touch there would press a button you cannot see.
 // That first touch only brings them back; the next one presses. A touch on the open view goes through as usual.
-const IDLE_SEL='.glass:not(#err):not(#toast),#gbar,#cLch';
+const IDLE_SEL='.glass:not(#err):not(#toast),#gbar,#cLch,#range14 .tele,#range14 .deck';
 window.addEventListener('pointerdown',e=>{
   if(IDLE.on&&e.target&&e.target.closest){ const el=e.target.closest(IDLE_SEL); if(el){ IDLE.eat={el,until:performance.now()+1200}; e.preventDefault(); e.stopPropagation(); } }
   IDLE.down=true; idleWake(); },{capture:true,passive:false});
 window.addEventListener('click',e=>{ const k=IDLE.eat; if(!k) return; IDLE.eat=null; if(performance.now()<k.until&&k.el.contains(e.target)){ e.preventDefault(); e.stopPropagation(); } },true);
 window.addEventListener('mousedown',()=>{ IDLE.down=true; idleWake(); },{capture:true,passive:true});
 for(const ev of ['pointerup','pointercancel','mouseup','touchend','blur']) window.addEventListener(ev,()=>{ IDLE.down=false; IDLE.last=performance.now(); },{capture:true,passive:true});
-setInterval(idleTick,500);
+setInterval(idleTick,125);window.addEventListener('resize',idleWake);window.addEventListener('scroll',idleWake,true);
 /* ---- the setting, in Settings > Navigate under the spotlight one ---- */
 { const ref=document.getElementById('fzNote')||(document.getElementById('dimRow')||{}).nextElementSibling;
   if(ref){ const fmt=s=>s?s+' s':'Never';
     ref.insertAdjacentHTML('afterend',`<div class="cap lab">Hide menus when idle</div>
-<div id="idleRow"><input type="range" id="idleIn" min="0" max="120" step="5" value="${IDLE.secs}" aria-label="Seconds with no use before the menus fade out"><span id="idleVal">${fmt(IDLE.secs)}</span></div>
-<div id="idleNote" class="note">After this long with no touch, click, key or mouse move, the menus and buttons fade out so only the view is left. Any touch or move brings them back. 0 keeps them on screen.</div>`);
+<div id="idleRow"><input type="range" id="idleIn" min="0" max="120" step="1" value="${IDLE.secs}" aria-label="Seconds before controls slide away"><span id="idleVal">${fmt(IDLE.secs)}</span></div>
+<div id="idleNote" class="note">Controls slide to the nearest edge. Tap, move the mouse or press a key to bring them back. Set to 0 to keep them visible.</div>`);
     const inp=document.getElementById('idleIn'), val=document.getElementById('idleVal');
     inp.addEventListener('input',()=>{ IDLE.secs=+inp.value; val.textContent=fmt(IDLE.secs); idleWake(); try{ v2Settings.setItem(IDLE_KEY,String(IDLE.secs)); }catch(e){} }); } }
 SKY2.idle={IDLE,idleTick,idleWake,idleBlocked};
@@ -27389,15 +27491,16 @@ const TIPM={drag:null,lastTap:0};
 const tipMv=document.createElement('button');
 tipMv.className='tmv'; tipMv.id='tipM'; tipMv.type='button'; tipMv.setAttribute('aria-label','Move this popup (double-tap to let it follow again)'); tipMv.title='Drag to move. Double-click to let it follow the object again.'; tipMv.textContent='✥';
 $('#tipX').after(tipMv);
-function tipUnclean(){ tip.classList.remove('pinned'); for(const k of ['left','top','right','bottom','transform','width','max-height','overflow-y']) tip.style.removeProperty(k); }
+function tipUnclean(){ tip.classList.remove('pinned','resize30');tip.style.height=''; for(const k of ['left','top','right','bottom','transform','width','max-height','overflow-y']) tip.style.removeProperty(k); }
 function tipPinned(){ return !!(layout.tip&&layout.tip.p); }
 function tipPinApply(){
   const S=tip.style;
   if(!tipPinned()){ if(tip.classList.contains('pinned')){ tipUnclean(); placeTipLast(); } return; }
+  if(layout.tip?.w30&&!tip.classList.contains('resize30'))window.edit23.restore(tip);
   const sc=(layout.tip&&layout.tip.s)||1, w=tip.offsetWidth*sc, h=tip.offsetHeight*sc;
   const x=clampN(layout.tip.p[0],0,1)*Math.max(0,innerWidth-w), y=clampN(layout.tip.p[1],0,1)*Math.max(0,innerHeight-80);
   S.setProperty('max-height',Math.max(80,(innerHeight-y-10)/sc).toFixed(0)+'px','important'); S.setProperty('overflow-y','auto','important');
-  if(!tip.classList.contains('pinned')){ tip.classList.add('pinned'); if(phoneish()||coarse) S.setProperty('width',Math.min(320,innerWidth-20)+'px','important'); }
+  if(!tip.classList.contains('pinned')){ tip.classList.add('pinned'); if(!layout.tip?.w30&&(phoneish()||coarse)) S.setProperty('width',Math.min(320,innerWidth-20)+'px','important'); }
   S.setProperty('left',x.toFixed(1)+'px','important'); S.setProperty('top',y.toFixed(1)+'px','important');
   S.setProperty('right','auto','important'); S.setProperty('bottom','auto','important');
   S.setProperty('transform',sc!==1?`scale(${sc})`:'none','important'); S.transformOrigin='0 0';
@@ -27414,6 +27517,7 @@ tipMv.addEventListener('pointerdown',e=>{
 tipMv.addEventListener('pointermove',e=>{ const d=TIPM.drag; if(!d||d.id!==e.pointerId) return; e.preventDefault(); e.stopPropagation();
   if(!d.moved&&Math.hypot(e.clientX-d.x0,e.clientY-d.y0)<4) return;
   if(!d.moved){ d.moved=true; tip.classList.add('tdrag'); }
+  if(layout.tip?.w30&&!tip.classList.contains('resize30'))window.edit23.restore(tip);
   const sc=(layout.tip&&layout.tip.s)||1, w=tip.offsetWidth*sc, h=tip.offsetHeight*sc;
   const fw=Math.max(1,innerWidth-w), fh=Math.max(1,innerHeight-80);
   const x=clampN(e.clientX-d.ox,0,fw), y=clampN(e.clientY-d.oy,0,fh);
@@ -27730,6 +27834,7 @@ addEventListener('pointermove',e=>{ const d=MDRAG9.d; if(!d||d.id!==e.pointerId)
     d.moved=true; tip.classList.add('tdrag','mdrag'); try{ tip.setPointerCapture(e.pointerId); }catch(err){}
     if(GRAB.g){ clearTimeout(GRAB.g.tm); if(GRAB.g.on) GRAB.g.pane.classList.remove('grabbing'); GRAB.g=null; } }   // moving the popup, not scrolling it
   e.preventDefault(); e.stopPropagation();
+  if(layout.tip?.w30&&!tip.classList.contains('resize30'))window.edit23.restore(tip);
   const sc=(layout.tip&&layout.tip.s)||1, w=tip.offsetWidth*sc;
   const fw=Math.max(1,innerWidth-w), fh=Math.max(1,innerHeight-80);
   const x=clampN(e.clientX-d.ox,0,fw), y=clampN(e.clientY-d.oy,0,fh);
@@ -28930,7 +29035,8 @@ function edge9Snap(x,y,fw,fh,w,h){
 /* the info popup (its handle, or a mouse drag anywhere on it) */
 { const _ta=tipPinApply; tipPinApply=function(){
     const dragging=tip.classList.contains('tdrag');
-    if(dragging&&tipPinned()){ const sc=(layout.tip&&layout.tip.s)||1, w=tip.offsetWidth*sc, h=tip.offsetHeight*sc;
+    if(dragging&&tipPinned()){ if(layout.tip?.w30&&!tip.classList.contains('resize30'))window.edit23.restore(tip);
+  const sc=(layout.tip&&layout.tip.s)||1, w=tip.offsetWidth*sc, h=tip.offsetHeight*sc;
       const fw=Math.max(1,innerWidth-w), fh=Math.max(1,innerHeight-80), p=layout.tip.p;
       const s=edge9Snap(clampN(p[0],0,1)*fw,clampN(p[1],0,1)*fh,fw,fh,w,h);
       layout.tip.p=[s.x/fw,clampN(s.y/fh,0,1)]; edge9Show(s.hit); }
@@ -28980,7 +29086,7 @@ const HELP9=[
   ['Keys anywhere','R resets the view, L lines, N names, M switches Sky and Solar System, G opens the gallery, Space pauses time, [ and ] (or , and .) change the clock speed by one step at most every half second, Esc closes the gallery or locks the controls.'],
   ['Free look','Settings > Free look: the mouse turns the view like a game. Click picks what is under the crosshair. Esc ends it.'],
   ['Guided tours','Page Down or Alt and the right arrow goes to the next step. Page Up or Alt and the left arrow goes back.'],
-  ['Menus fading','After 15 seconds of no use the menus fade. Any move, click or key brings them back. Settings > Navigate sets the time.']]],
+  ['Auto-hide controls','Controls slide away after 2 seconds on phones or 13 seconds on desktop. Tap, move the mouse or press a key to restore them. Choose Settings > Navigate to change the delay or set it to zero.']]],
  ['touch','Phone and tablet: touch',[
   ['Look around','Drag one finger on the view.'],
   ['Zoom','Spread two fingers apart to zoom in, pinch them together to zoom out. Settings > Touch, mouse and popup > Reverse two-finger zoom swaps them.'],
@@ -30357,7 +30463,7 @@ addEventListener('pointerdown',e=>{
   const el=e.target&&e.target.closest&&e.target.closest(OVL_EXTRA.map(i=>'#'+i).join(',')); if(!el) return;
   startMove(el,e,el); },true);
 { const _es=edge9Stack; edge9Stack=function(){ const r=_es.apply(this,arguments); const gb=document.getElementById('gbar'); if(gb&&layout.gbar) gb.style.removeProperty('bottom'); return r; }; }
-function ovlTick(){ ovlGrab();
+function ovlTick(){ if(document.body.classList.contains('ui-idle'))return;ovlGrab();
   for(const id of OVL_EXTRA){ const el=document.getElementById(id); if(el&&layout[id]&&!el.style.left&&isShown(el)) applyPos(id); }
   try{ ovlRun(); }catch(e){ if(!OVL9.err){ OVL9.err=String(e&&e.stack||e); console.error('overlap check',e); } } }
 addEventListener('resize',()=>requestAnimationFrame(ovlTick));
@@ -31542,10 +31648,10 @@ function start(L){
  tele.style.top=Math.max(4,Math.min(innerHeight-r.height-4,y))+'px';
  }
  P.resize16=new ResizeObserver(()=>{if(tele.isConnected)clamp16(tele.offsetLeft,tele.offsetTop)});
- try{const a=JSON.parse(v2Settings.getItem('flightPanel23'));if(a){tele.style.transformOrigin='0 0';tele.style.scale=a[2];clamp16(parseFloat(a[0]),parseFloat(a[1]))}}catch{}
+ window.edit23.restore(tele);window.edit23.restore(field('.deck'));
  P.resize16.observe(tele);P.resize16.observe(panel);
  fold.onclick=()=>{const closed=tele.classList.toggle('fold16');fold.textContent=closed?'+':'−';fold.setAttribute('aria-expanded',String(!closed))};
- field('#home16').onclick=()=>{try{v2Settings.removeItem('flightPanel23')}catch{}tele.removeAttribute('style');if(tele.classList.contains('fold16'))fold.click()};
+ field('#home16').onclick=()=>{try{v2Settings.removeItem('flightPanel23')}catch{}v2Settings.removeItem('flightDeck30');for(const item of [tele,field('.deck')]){item.classList.remove('resize30');delete item.dataset.width30;delete item.dataset.height30;item.removeAttribute('style')}if(tele.classList.contains('fold16'))fold.click()};
  for(const id of ['#utc16','#size16']){
  const h=field(id);
  h.onpointerdown=e=>{
@@ -31619,7 +31725,15 @@ function update(now){
  for(const q of [...lFlash,...lAsc,...lPath,lHeads,gFlash])q.visible=false;
  suppress14(P);
  const earth=bodyByKey.earth,axis=vec(),r=vec(),pos=vec();
- if(R){flScene(s.r,pos);flDir(s.dir||s.r,axis);flDir(s.r,r)}
+ if(R){
+ flScene(s.r,pos);flDir(s.r,r);flDir(s.dir||s.r,axis);
+ // A stopped vehicle has no velocity direction. Sample the approach even on direct seeks.
+ if(!(axis.lengthSq()>.5)){
+  const previous={};R.at(Math.max(0,t-.1),previous);
+  flDir(previous.dir||previous.r,axis);
+  if(!(axis.lengthSq()>.5))axis.copy(r)
+ }
+ }
  else{siteWorld(L.sk,pos,r);axis.copy(r);pos.addScaledVector(r,earth.disp*s.h/6378)}
  const side=vec().crossVectors(axis,r);if(side.lengthSq()<1e-6)side.crossVectors(axis,vec(0,1,0));if(side.lengthSq()<1e-6)side.set(1,0,0);side.normalize();
  fcam.fov=innerWidth<610?56:50;fcam.aspect=W/Hscreen14();
@@ -32322,7 +32436,7 @@ function guide20(){
  ['04   Fly a mission','Choose Watch a launch and search by mission, rocket, site or year. Open a flight and use the timeline or event controls to skip between stages. Drag to orbit the vehicle and scroll or pinch to change distance. Read the flight notes for estimated segments. Recording links and synchronization depend on the mission.'],
  ['05   Atlas and fiction','Explore searches by title, creator and place. Check each entry for its real counterpart and evidence. A fictional name can share a sightline with a catalogued star. Review tags flag uncertain associations. Try Journeys for a guided route or Gates for a dialing sequence.'],
  ['06   Weather and satellites','Choose your observing place, enable the desired weather or satellite layers and check their timestamps. Search storms by name or year. Online layers need a connection. Satellite positions are predictions from orbital elements.'],
- ['07   Phone and theater glasses','In Head View beta 6, tap Lock for display and tracking. Hold Lock to toggle the display separately. Tap Mic and say “Find Sirius”, “Repeat”, “Reading off” or “Mic off”. Tap to restore hidden controls after four seconds. Search for a series or location to limit fictional labels to its story. Earlier choices stay on until you turn them off in Settings. Hold Mic to change maps. Hold a movable panel for three seconds until highlighted, drag to move, pinch to scale, then double tap to secure. While Mic is on only the microphone toggle stays visible. Open Voice commands at the bottom of Settings for the complete list. Say Switch views, Sky view, Solar system view or Ground view. Say Backward, Pause or Forward to control time. Say Zoom in, Zoom out or Center to return to the selected target. Say a star, series, or mission name. Try Star Trek, Next, Watch Apollo 11, Next event, 10 times speed, Exit flight, or Turn on constellation lines. Say Result two to choose from matches. Head View checks connected audio devices automatically. Shokz appears on the Mic button when detected by product name. Narration waits for a recognized Shokz output and pauses on disconnect. Reconnect, enable Mic again and say “Repeat” if needed. The app requests a matching headset microphone when available. Android speech services may choose another input. Embedded video and other media follow Samsung Media output. Keep your phone in landscape for a wide frame. Face forward and allow USB access. Double-tap the map to freeze or resume steering. Recenter sets forward again. If the arrow points down, the object may be below your horizon. Voice search sends a single request to your device or browser speech service, which may process audio online. Typing always works.']
+ ['07   Phone and theater glasses','Hold a panel for half a second and drag. Release to snap and save. Tap once, then hold and drag down or left to shrink, up or right to enlarge. Hold two fingers and pinch horizontally or vertically to resize. Start on a header to avoid scrolling. In Head View beta 6, tap Lock for display and tracking. Hold Lock to toggle the display separately. Tap Mic and say “Find Sirius”, “Repeat”, “Reading off” or “Mic off”. Tap to restore hidden controls after four seconds. Search for a series or location to limit fictional labels to its story. Earlier choices stay on until you turn them off in Settings. Hold Mic to change maps. Hold a movable panel for three seconds until highlighted, drag to move, pinch to scale, then double tap to secure. While Mic is on only the microphone toggle stays visible. Open Voice commands at the bottom of Settings for the complete list. Say Switch views, Sky view, Solar system view or Ground view. Say Backward, Pause or Forward to control time. Say Zoom in, Zoom out or Center to return to the selected target. Say a star, series, or mission name. Try Star Trek, Next, Watch Apollo 11, Next event, 10 times speed, Exit flight, or Turn on constellation lines. Say Result two to choose from matches. Head View checks connected audio devices automatically. Shokz appears on the Mic button when detected by product name. Narration waits for a recognized Shokz output and pauses on disconnect. Reconnect, enable Mic again and say “Repeat” if needed. The app requests a matching headset microphone when available. Android speech services may choose another input. Embedded video and other media follow Samsung Media output. Keep your phone in landscape for a wide frame. Face forward and allow USB access. Double-tap the map to freeze or resume steering. Recenter sets forward again. If the arrow points down, the object may be below your horizon. Voice search sends a single request to your device or browser speech service, which may process audio online. Typing always works.']
  ];
  for(const [name,text] of topics)hero.insertAdjacentHTML('beforeend','<details'+(name===topics[0][0]?' open':'')+'><summary>'+H(name)+'</summary><p>'+H(text)+'</p></details>');
  for(const section of document.querySelectorAll('#help9 section')){
